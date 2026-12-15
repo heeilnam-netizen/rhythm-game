@@ -20,7 +20,7 @@ export function finalizeChart({ bpm, firstBeat, keys, difficulty, notes, lengthS
   const spb = 60 / bpm;
   const out = notes.map((n) => {
     const time = firstBeat + n.beat * spb;
-    return { beat: n.beat, lane: n.lane, len: n.len || 0, time, end: n.len ? firstBeat + (n.beat + n.len) * spb : 0 };
+    return { beat: n.beat, lane: n.lane, len: n.len || 0, time, end: n.len ? firstBeat + (n.beat + n.len) * spb : 0, ...(n.src ? { src: n.src } : {}) };
   }).sort((a, b) => a.time - b.time || a.lane - b.lane);
   const lastNoteEnd = out.reduce((m, n) => Math.max(m, n.end || n.time), 0);
   const units = out.reduce((s, n) => s + (n.len ? 2 : 1), 0);
@@ -129,6 +129,10 @@ export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = '
     if (activeEnd > startT + 4) endT = Math.min(endT, activeEnd);
     // 라이브 영상: 곡 전후의 함성·박수·포즈·MC 구간은 박자에 맞는 소리가 없으므로 노트를 두지 않는다
     musicSpans = detectMusicSpans(env, bpm, firstBeat, startT, endT);
+  }
+  // 악기별 분리 정보가 있으면(새 분석) 실제 드럼·보컬 타격으로 채보
+  if (env && env.kick && env.snare && env.pitch) {
+    return buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rng, musicSpans, startT, endT, unit, beatScale });
   }
   let nps = DENSITY[difficulty] * Math.min(1.35, Math.max(0.8, Math.sqrt(bpm * beatScale / 120)));
   if (keys === 5) nps *= 0.85;
@@ -394,4 +398,173 @@ function patternStrength(slots, grid, rng) {
     const bar = Math.floor(x.k / barLen); const pat = patterns[(bar >> 2) % patterns.length];
     x.s = pat[((x.k % (barLen * 2)) + barLen * 2) % (barLen * 2)];
   }
+}
+
+// ───────── 악기별 채보: 킥·스네어·하이햇·보컬(음높이) 타격을 찾아, 실제 소리가 있는 자리에만 노트
+// 난이도 = 어떤 소리를 노트로 쓰는가 + 최소 간격. 레인 = 역할(킥 왼쪽 끝, 스네어 오른쪽 끝, 보컬 가운데 음높이 순)
+// 같은 소리가 반복되는 마디(후렴 등)는 앞에서 만든 노트 모양을 그대로 다시 씀
+const STREAM_CFG = {
+  // nps: 1초당 노트 상한(120BPM 기준, 실제 소리가 적으면 그보다 적게 나옴). minGap: 노트 사이 최소 간격(초)
+  easy: { grid: 2, nps: 1.3, minGap: 0.40, simul: 1, hat: false, chordMin: 9, longMinBeats: 1.5, longP: 0.5, vocalW: 1.3 },
+  normal: { grid: 2, nps: 1.9, minGap: 0.19, simul: 2, hat: false, chordMin: 0.9, longMinBeats: 1, longP: 0.8, vocalW: 1.15 },
+  hard: { grid: 4, nps: 3.5, minGap: 0.1, simul: 3, hat: true, chordMin: 0.7, longMinBeats: 1, longP: 0.8, vocalW: 1.1 },
+};
+const STREAM_THR = { kick: 0.42, snare: 0.42, hat: 0.5, vocal: 0.38 };
+export function roleLanes(keys) {
+  const last = keys - 1;
+  const vocal = []; for (let l = 1; l < last; l++) vocal.push(l);
+  return { kick: 0, snare: last, hat: last - 1, vocal };
+}
+function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rng, musicSpans, startT, endT, unit, beatScale }) {
+  const cfg = STREAM_CFG[difficulty] || STREAM_CFG.normal;
+  const spb = 60 / bpm; const step = unit / 4; const R = env.rate; const t0 = env.t0 || 0;
+  const idx = (t) => Math.round((t - t0) * R);
+  const peak = (arr, t, w) => { const a = Math.max(0, idx(t - w)); const b = Math.min(arr.length - 1, idx(t + w)); let m = 0; for (let i = a; i <= b; i++) if (arr[i] > m) m = arr[i]; return m; };
+  const pitchMed = (t1, t2) => { const a = Math.max(0, idx(t1)); const b = Math.min(env.pitch.length - 1, idx(t2)); const v = []; for (let i = a; i <= b; i++) if (env.pitch[i] > 0) v.push(env.pitch[i]); return v.length >= Math.max(1, (b - a + 1) * 0.4) ? median(v) : 0; };
+  const w = Math.min(0.035, step * 0.45);
+  const mel = env.melodyData || env.data;
+
+  // 1) 16분 격자 칸마다 악기별 세기
+  const k0 = Math.ceil((startT - firstBeat) / step - 1e-9); const k1 = Math.floor((endT - firstBeat) / step + 1e-9);
+  const slots = [];
+  for (let k = k0; k <= k1; k++) {
+    const t = firstBeat + k * step;
+    if (!inMusic(musicSpans, t)) continue;
+    const pb = pitchMed(t - 0.09, t - 0.02); const pa = pitchMed(t + 0.02, t + 0.09);
+    const change = pa > 0 ? (pb > 0 ? Math.min(1, Math.abs(pa - pb) / 0.07) : 1) : 0;
+    slots.push({ k, t, pos: ((k % 4) + 4) % 4, kick: peak(env.kick, t, w), snare: peak(env.snare, t, w), hat: env.hat ? peak(env.hat, t, w) : 0, melR: peak(mel, t, w), pitch: pa, change });
+  }
+  if (!slots.length) return finalizeChart({ bpm, firstBeat, keys, difficulty, notes: [], lengthSec });
+  const norm = (key) => { const v = slots.map((x) => x[key]).filter((x) => x > 0).sort((a, b) => a - b); const q = v.length ? v[Math.floor(v.length * 0.9)] : 1; const d = q > 1e-9 ? q : 1; for (const x of slots) x[key] = Math.min(2, x[key] / d); };
+  ['kick', 'snare', 'hat', 'melR'].forEach(norm);
+  // 보컬 시작: 음높이가 새로 시작/바뀜 + 중고역 세기. 스네어가 같이 친 자리는 자음·스네어 섞임으로 보고 깎음
+  for (const x of slots) {
+    const drumHit = Math.max(x.kick, x.snare, x.hat) > 0.55;
+    if (drumHit && x.change > 0) {
+      // 북 소리가 잠깐 음높이 검출을 가로챈 것: 아주 낮은 음(킥 울림)이거나, 곧 원래 음으로 돌아옴
+      const pb = pitchMed(x.t - 0.09, x.t - 0.02); const pLate = pitchMed(x.t + 0.1, x.t + 0.17);
+      if (x.pitch < 7.6 || (pb > 0 && pLate > 0 && Math.abs(pLate - pb) < 0.03)) x.change = 0;
+    }
+    x.vocal = x.pitch > 0 ? 0.6 * x.change + 0.4 * Math.min(1.5, x.melR) * (drumHit && x.change < 0.5 ? 0.25 : 1) : 0;
+  }
+
+  // 2) 악기별 타격(이웃 칸보다 크고 기준 이상)
+  const types = cfg.hat ? ['kick', 'snare', 'vocal', 'hat'] : ['kick', 'snare', 'vocal'];
+  const bonus = { kick: 0.3, snare: 0.32, vocal: 0.22, hat: 0 };
+  const weight = { kick: 1, snare: 1.05, vocal: cfg.vocalW, hat: 0.55 };
+  for (let i = 0; i < slots.length; i++) {
+    const x = slots[i]; x.ev = [];
+    if (cfg.grid === 2 && x.pos % 2 === 1) continue; // 쉬움·보통: 8분 자리만
+    for (const ty of types) {
+      const v = x[ty]; if (v < STREAM_THR[ty]) continue;
+      const pv = i > 0 && slots[i - 1].k === x.k - 1 ? slots[i - 1][ty] : 0; const nv = i + 1 < slots.length && slots[i + 1].k === x.k + 1 ? slots[i + 1][ty] : 0;
+      if (v < pv || v < nv) continue;
+      x.ev.push({ type: ty, str: v, score: v * weight[ty] + (x.pos === 0 ? bonus[ty] : 0) + rng() * 0.01 });
+    }
+    x.ev.sort((a, b) => b.score - a.score);
+  }
+
+  // 3) 마디 지문(같은 소리 반복 찾기): 킥·스네어·보컬 세기 + 상대 음높이
+  const barLen = 16;
+  const similar = (a, b) => {
+    if (!a.full || !b.full) return 0;
+    let d = 0, na = 0, nb = 0; for (let i = 0; i < a.f.length; i++) { d += a.f[i] * b.f[i]; na += a.f[i] ** 2; nb += b.f[i] ** 2; }
+    const c = na < 1e-6 || nb < 1e-6 ? 0 : d / Math.sqrt(na * nb);
+    if (c < 0.84) return 0;
+    let pd = 0, pc = 0; for (let i = 0; i < barLen; i++) if (!Number.isNaN(a.p[i]) && !Number.isNaN(b.p[i])) { pd += Math.abs(a.p[i] - b.p[i]); pc++; }
+    return (pc < 3 || pd / pc <= 0.9) ? c : 0;
+  };
+
+  // 마디 시작(강박) 위치를 모르므로 0~3박 밀어 보며 '반복되는 마디'가 가장 많은 쪽을 고름
+  const makeBars = (o) => {
+    const bars = [];
+    for (const x of slots) { const b = Math.floor((x.k - o * 4) / barLen); let bar = bars[bars.length - 1]; if (!bar || bar.b !== b) { bar = { b, slots: [] }; bars.push(bar); } bar.slots.push(x); }
+    for (const bar of bars) {
+      const f = new Float32Array(barLen * 3); const p = new Float32Array(barLen).fill(NaN);
+      const ps = bar.slots.filter((x) => x.pitch > 0).map((x) => x.pitch); const pm = ps.length ? median(ps) : 0;
+      for (const x of bar.slots) { const j = (((x.k - o * 4) % barLen) + barLen) % barLen; f[j] = x.kick; f[barLen + j] = x.snare; f[barLen * 2 + j] = x.vocal; if (x.pitch > 0) p[j] = (x.pitch - pm) * 12; }
+      bar.f = f; bar.p = p; bar.full = bar.slots.length === barLen; bar.o = o;
+    }
+    let rep = 0; for (let i = 0; i < bars.length; i++) for (let j = 0; j < i; j++) if (similar(bars[j], bars[i])) { rep++; break; }
+    return { bars, rep };
+  };
+  let best = makeBars(0);
+  for (let o = 1; o < 4; o++) { const c = makeBars(o); if (c.rep > best.rep) best = c; }
+  const bars = best.bars; const barOff = best.bars[0]?.o || 0;
+
+  // 4) 마디 차례로: 반복 마디는 복사, 아니면 새로 고르기 → 레인 배정
+  const lanes = roleLanes(keys);
+  const placer = new LanePlacer(keys, { minJackSec: Math.max(MINJACK[difficulty] * 0.8, step * 0.99), maxSimul: cfg.simul, rng });
+  const vocalHist = []; // [t, pitch] 최근 보컬(음높이 순위용)
+  let prevVocal = null; // {pitch, lane}
+  const notes = []; const made = new Map(); // bar.b → [{rk, lane, len, src}]
+  const npsCap = cfg.nps * Math.min(1.35, Math.max(0.8, Math.sqrt((bpm * beatScale) / 120))) * (keys === 5 ? 0.9 : 1);
+  let lastT = -1e9;
+  const vocalLane = (t, pitch) => {
+    while (vocalHist.length && vocalHist[0][0] < t - 8) vocalHist.shift();
+    let below = 0; for (const [, p] of vocalHist) { if (p < pitch - 0.02) below++; else if (Math.abs(p - pitch) <= 0.02) below += 0.5; }
+    const q = vocalHist.length ? below / vocalHist.length : 0.5;
+    const pool = lanes.vocal; let lane = pool[Math.round(q * (pool.length - 1))]; let dir = 0;
+    if (prevVocal) {
+      const semi = (pitch - prevVocal.pitch) * 12; const pi = pool.indexOf(prevVocal.lane);
+      if (Math.abs(semi) < 0.6 && pi >= 0) lane = prevVocal.lane;
+      else if (pi >= 0) { dir = semi > 0 ? 1 : -1; const st = Math.max(1, Math.min(2, Math.round(Math.abs(semi) / 3))); const j = Math.max(0, Math.min(pool.length - 1, pi + dir * st)); lane = Math.round(pool[j] * 0.7 + lane * 0.3); if (dir > 0 && lane <= prevVocal.lane) lane = Math.min(pool[pool.length - 1], prevVocal.lane + 1); if (dir < 0 && lane >= prevVocal.lane) lane = Math.max(pool[0], prevVocal.lane - 1); }
+    }
+    return { lane, dir };
+  };
+  const sustainBeats = (x) => { // 같은 음이 얼마나 이어지나(박)
+    const p0 = x.pitch; let t = x.t + 0.06; const tEnd = Math.min(endT - 0.2, x.t + unit * 2.2);
+    while (t < tEnd) { const p = pitchMed(t, t + 0.05); if (!p || Math.abs(p - p0) > 0.045) break; t += 0.05; }
+    return (t - x.t) / unit;
+  };
+  for (const bar of bars) {
+    let src = null; let bestS = -1;
+    for (const o of bars) { if (o.b >= bar.b || !made.has(o.b)) continue; const sc = similar(o, bar); if (sc > 0 && sc > bestS) { bestS = sc; src = o; } }
+        if (src) {
+      bar.copyOf = src.b;
+      for (const n of made.get(src.b)) {
+        const k = bar.b * barLen + barOff * 4 + n.rk; const t = firstBeat + k * step;
+        if (!inMusic(musicSpans, t) || t > endT) continue;
+        placer.commit(n.lane, t, n.len ? t + n.len * spb : 0, unit);
+        notes.push({ beat: (k * step) / spb, lane: n.lane, len: n.len, src: n.src + '*' });
+        lastT = Math.max(lastT, t);
+      }
+      made.set(bar.b, made.get(src.b));
+      continue;
+    }
+    // 이 마디의 상한 개수 안에서 점수 높은 타격부터(최소 간격 지키며) 고름 → 시간 순으로 레인 배정
+    const cap = Math.max(1, Math.round(npsCap * bar.slots.length * step));
+    const picked = []; const near = (t) => picked.some((y) => Math.abs(y.t - t) < cfg.minGap - 1e-6) || t - lastT < cfg.minGap - 1e-6;
+    for (const x of [...bar.slots].filter((y) => y.ev.length).sort((p, q) => q.ev[0].score - p.ev[0].score)) {
+      if (picked.length >= cap) break;
+      if (near(x.t)) continue;
+      picked.push(x);
+    }
+    picked.sort((p, q) => p.t - q.t);
+    const out = [];
+    for (const x of picked) {
+      const evs = [x.ev[0]];
+      for (const e of x.ev.slice(1)) if (evs.length < cfg.simul && e.str >= cfg.chordMin && x.ev[0].str >= cfg.chordMin && x.pos === 0) evs.push(e);
+      let placedAny = false; let holdEnd = 0;
+      for (const e of evs) {
+        let want; let dir = 0; let len = 0;
+        if (e.type === 'vocal') {
+          const v = vocalLane(x.t, x.pitch); want = v.lane; dir = v.dir;
+          const sb = sustainBeats(x);
+          if (sb >= cfg.longMinBeats && rng() < cfg.longP) len = Math.min(2, Math.floor(sb * 2) / 2) * beatScale;
+        } else want = lanes[e.type];
+        const lane = placer.pick(x.t, { want, dir, simulNow: placedAny ? 1 : 0 });
+        if (lane < 0) continue;
+        const endTime = len ? x.t + len * spb : 0;
+        placer.commit(lane, x.t, endTime, unit);
+        if (e.type === 'vocal') { vocalHist.push([x.t, x.pitch]); prevVocal = { pitch: x.pitch, lane }; }
+        notes.push({ beat: (x.k * step) / spb, lane, len, src: e.type });
+        out.push({ rk: (((x.k - barOff * 4) % barLen) + barLen) % barLen, lane, len, src: e.type });
+        placedAny = true; holdEnd = Math.max(holdEnd, endTime);
+      }
+      if (placedAny) lastT = difficulty === 'easy' && holdEnd ? holdEnd : x.t;
+    }
+    made.set(bar.b, out);
+  }
+  return finalizeChart({ bpm, firstBeat, keys, difficulty, notes, lengthSec });
 }

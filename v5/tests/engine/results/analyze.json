@@ -10,7 +10,7 @@
   "exactFirstErrMs": "-3",
   "conf": 0.77,
   "cands": "90/180/60",
-  "ms": 533,
+  "ms": 631,
   "ok": "OK"
  },
  {
@@ -24,7 +24,7 @@
   "exactFirstErrMs": "-3",
   "conf": 0.57,
   "cands": "180/90/60",
-  "ms": 707,
+  "ms": 539,
   "ok": "FAIL"
  },
  {
@@ -38,7 +38,7 @@
   "exactFirstErrMs": "-1",
   "conf": 0.77,
   "cands": "90/180/60",
-  "ms": 642,
+  "ms": 463,
   "ok": "OK"
  },
  {
@@ -52,7 +52,7 @@
   "exactFirstErrMs": "-4",
   "conf": 0.8,
   "cands": "120/80/160",
-  "ms": 627,
+  "ms": 790,
   "ok": "OK"
  },
  {
@@ -66,7 +66,7 @@
   "exactFirstErrMs": "-4",
   "conf": 0.73,
   "cands": "120/80/160",
-  "ms": 548,
+  "ms": 784,
   "ok": "OK"
  },
  {
@@ -80,7 +80,7 @@
   "exactFirstErrMs": "-2",
   "conf": 0.81,
   "cands": "120/80/160",
-  "ms": 486,
+  "ms": 601,
   "ok": "OK"
  },
  {
@@ -94,7 +94,7 @@
   "exactFirstErrMs": "-5",
   "conf": 0.81,
   "cands": "128/85.34/170.69",
-  "ms": 544,
+  "ms": 507,
   "ok": "OK"
  },
  {
@@ -108,7 +108,7 @@
   "exactFirstErrMs": "-4",
   "conf": 0.55,
   "cands": "128/85.34/170.69",
-  "ms": 522,
+  "ms": 500,
   "ok": "OK"
  },
  {
@@ -122,7 +122,7 @@
   "exactFirstErrMs": "-2",
   "conf": 1,
   "cands": "128/85.34/64.02",
-  "ms": 575,
+  "ms": 496,
   "ok": "OK"
  },
  {
@@ -136,7 +136,7 @@
   "exactFirstErrMs": "-4",
   "conf": 0.83,
   "cands": "150/100/200",
-  "ms": 629,
+  "ms": 527,
   "ok": "OK"
  },
  {
@@ -150,7 +150,7 @@
   "exactFirstErrMs": "-4",
   "conf": 0.47,
   "cands": "150/100/200",
-  "ms": 609,
+  "ms": 515,
   "ok": "OK"
  },
  {
@@ -164,7 +164,7 @@
   "exactFirstErrMs": "-1",
   "conf": 0.84,
   "cands": "150/100/75",
-  "ms": 604,
+  "ms": 620,
   "ok": "OK"
  },
  {
@@ -178,7 +178,7 @@
   "exactFirstErrMs": "-4",
   "conf": 0.88,
   "cands": "174/115.98/87",
-  "ms": 578,
+  "ms": 536,
   "ok": "OK"
  },
  {
@@ -192,7 +192,7 @@
   "exactFirstErrMs": "-3",
   "conf": 0.66,
   "cands": "174/115.98/77.3",
-  "ms": 629,
+  "ms": 606,
   "ok": "OK"
  },
  {
@@ -206,7 +206,7 @@
   "exactFirstErrMs": "0",
   "conf": 1,
   "cands": "174/116.02/87",
-  "ms": 609,
+  "ms": 621,
   "ok": "OK"
  },
  {
@@ -220,7 +220,7 @@
   "exactFirstErrMs": "-",
   "conf": 0.06,
   "cands": "64.54/119.94/87.48",
-  "ms": 384,
+  "ms": 392,
   "ok": "OK"
  },
  {
@@ -234,7 +234,7 @@
   "exactFirstErrMs": "-",
   "conf": 0.23,
   "cands": "85.18/139.33/90.6",
-  "ms": 424,
+  "ms": 517,
   "ok": "OK"
  }
 ]

@@ -50,6 +50,10 @@ export function onsetEnvelope(x, sr) {
   const hist = [new Float32Array(nb), new Float32Array(nb), new Float32Array(nb)];
   const data = new Float32Array(frames);
   const melFlux = new Float32Array(frames);
+  // 악기별 온셋(분리): 킥(저역) · 스네어/박수(넓은 대역 잡음) · 하이햇(고역)
+  const kickF = new Float32Array(frames); const snareF = new Float32Array(frames); const hatF = new Float32Array(frames);
+  const hz = (bin) => (bin * sr) / N;
+  const bandHz = bands.map(([a, z]) => hz((a + z) / 2));
   const rawPitch = new Float32Array(frames); // 프레임별 주된 멜로디 음높이(log2 Hz)
   const melLo = Math.max(1, Math.round((220 / sr) * N)); const melHi = Math.min(maxBin, Math.round((4500 / sr) * N));
   const pLo = Math.max(1, Math.round((110 / sr) * N)); const pHi = Math.min(N / 2 - 1, Math.round((2800 / sr) * N));
@@ -60,6 +64,7 @@ export function onsetEnvelope(x, sr) {
     fft(re, im, t);
     const cur = hist[f % 3]; const prev = hist[(f + 1) % 3]; // 두 칸 전(10ms)과 비교
     let flux = 0; let mFlux = 0; let mCnt = 0;
+    let kF = 0, kC = 0, sF = 0, sC = 0, hF = 0, hC = 0, wide = 0, wideC = 0;
     for (let k = 0; k < nb; k++) {
       let e = 0; for (let j = bands[k][0]; j < bands[k][1]; j++) e += re[j] * re[j] + im[j] * im[j];
       const v = Math.log(1 + 1000 * e / (bands[k][1] - bands[k][0]));
@@ -70,10 +75,19 @@ export function onsetEnvelope(x, sr) {
           flux += d;
           if (bands[k][0] >= melLo && bands[k][0] <= melHi) { mFlux += d; mCnt++; }
         }
+        const fz = bandHz[k]; const dp = d > 0 ? d : 0;
+        if (fz < 140) { kF += dp; kC++; }
+        else if (fz >= 1500 && fz < 6000) { sF += dp; sC++; }
+        else if (fz >= 7000) { hF += dp; hC++; }
+        if (fz >= 300) { wideC++; if (d > 0.25) wide++; }
       }
     }
     data[f] = flux / nb;
     melFlux[f] = mCnt ? mFlux / mCnt : data[f];
+    kickF[f] = kC ? kF / kC : 0;
+    // 스네어·박수는 대역 전체가 함께 올라감(넓은 잡음). 보컬 자음과 구별하려고 '넓게 오른 비율'을 곱함
+    snareF[f] = sC ? (sF / sC) * Math.min(1, (wideC ? wide / wideC : 0) * 1.6) * (hC && hF / hC > (sF / sC) * 1.6 ? 0.35 : 1) : 0; // 고역만 크게 오르면 하이햇
+    hatF[f] = hC ? hF / hC : 0;
     // 배음 합산(Harmonic Summation)으로 베이스가 아닌 주 멜로디/리드 기본음 추정
     let sumMag = 0;
     const hMax = Math.min(N / 2 - 1, Math.round((5600 / sr) * N));
@@ -115,8 +129,14 @@ export function onsetEnvelope(x, sr) {
     if (i >= 3 && pitch[i] > 0 && pitch[i - 3] > 0 && Math.abs(pitch[i] - pitch[i - 3]) >= 0.055) md += mAcc * 0.8 + 0.05;
     melodyData[i] = md;
   }
+  const detrend = (src, k = 1.1) => {
+    const P = new Float64Array(frames + 1); for (let i = 0; i < frames; i++) P[i + 1] = P[i] + src[i];
+    const o = new Float32Array(frames);
+    for (let i = 0; i < frames; i++) { const a = Math.max(0, i - W); const z = Math.min(frames, i + W + 1); o[i] = Math.max(0, src[i] - ((P[z] - P[a]) / (z - a)) * k); }
+    return o;
+  };
   // 시각: 두 프레임 차이의 중심 ≈ (f-1)*hop + N/2
-  return { data: out, melodyData, rate, t0: (N / 2 - hop) / sr + ONSET_BIAS, pitch };
+  return { data: out, melodyData, rate, t0: (N / 2 - hop) / sr + ONSET_BIAS, pitch, kick: detrend(kickF), snare: detrend(snareF), hat: detrend(hatF) };
 }
 
 export function smooth(data, sigmaFrames) {
@@ -278,38 +298,39 @@ export function cachedYouTubeAnalysis(videoId) { return videoId ? (ytCache.get(v
 /** 온라인 공유용: 엔벨로프를 20Hz base64 문자열로 압축 */
 export function packEnv(env) {
   if (!env || !env.data?.length) return null;
-  const srcR = env.rate || 200; const dstR = 20;
+  const srcR = env.rate || 200; const dstR = 40; // 악기 타격 위치를 살리려고 40Hz
   const dur = env.data.length / srcR;
-  const n = Math.min(8000, Math.ceil(dur * dstR));
+  const n = Math.min(16000, Math.ceil(dur * dstR));
   const step = srcR / dstR;
-  let maxD = 1e-6; let maxM = 1e-6;
-  for (let i = 0; i < env.data.length; i++) {
-    if (env.data[i] > maxD) maxD = env.data[i];
-    if (env.melodyData && env.melodyData[i] > maxM) maxM = env.melodyData[i];
-  }
-  const bytes = new Uint8Array(n * 4);
+  const ch = ['data', 'melodyData', 'kick', 'snare', 'hat'];
+  const mx = ch.map((k) => { let m = 1e-6; const a = env[k]; if (a) for (let i = 0; i < a.length; i++) if (a[i] > m) m = a[i]; return m; });
+  const S = 7; const bytes = new Uint8Array(n * S);
   for (let i = 0; i < n; i++) {
-    const a = Math.floor(i * step); const b = Math.min(env.data.length - 1, Math.ceil((i + 1) * step));
-    let d = 0; let m = 0; let p = 0;
+    const a = Math.floor(i * step); const b = Math.min(env.data.length - 1, Math.ceil((i + 1) * step) - 1);
+    let p = 0; const v = [0, 0, 0, 0, 0];
     for (let j = a; j <= b; j++) {
-      if (env.data[j] > d) d = env.data[j];
-      if (env.melodyData && env.melodyData[j] > m) m = env.melodyData[j];
+      ch.forEach((k, c) => { const arr = env[k]; if (arr && arr[j] > v[c]) v[c] = arr[j]; });
       if (env.pitch && env.pitch[j] > 0) p = env.pitch[j];
     }
-    bytes[i * 4] = Math.min(255, Math.round((d / maxD) * 255));
-    bytes[i * 4 + 1] = env.melodyData ? Math.min(255, Math.round((m / maxM) * 255)) : bytes[i * 4];
+    v.forEach((x, c) => { bytes[i * S + c] = Math.min(255, Math.round((x / mx[c]) * 255)); });
     const pEnc = p > 0 ? Math.max(1, Math.min(65535, Math.round(p * 4000))) : 0;
-    bytes[i * 4 + 2] = pEnc & 255;
-    bytes[i * 4 + 3] = (pEnc >> 8) & 255;
+    bytes[i * S + 5] = pEnc & 255; bytes[i * S + 6] = (pEnc >> 8) & 255;
   }
   let bin = '';
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return { r: dstR, t0: env.t0 || 0, b: btoa(bin) };
+  return { v: 2, r: dstR, t0: env.t0 || 0, b: btoa(bin) };
 }
 export function unpackEnv(pk) {
   if (!pk || typeof pk.b !== 'string' || !pk.r) return null;
   try {
     const bin = atob(pk.b);
+    if (pk.v === 2) {
+      const S = 7; const n = Math.floor(bin.length / S);
+      const o = { data: new Float32Array(n), melodyData: new Float32Array(n), kick: new Float32Array(n), snare: new Float32Array(n), hat: new Float32Array(n), pitch: new Float32Array(n), rate: pk.r, t0: +pk.t0 || 0 };
+      ['data', 'melodyData', 'kick', 'snare', 'hat'].forEach((k, c) => { for (let i = 0; i < n; i++) o[k][i] = bin.charCodeAt(i * S + c) / 255; });
+      for (let i = 0; i < n; i++) { const pEnc = bin.charCodeAt(i * S + 5) | (bin.charCodeAt(i * S + 6) << 8); o.pitch[i] = pEnc ? pEnc / 4000 : 0; }
+      return o;
+    }
     const n = Math.floor(bin.length / 4);
     const data = new Float32Array(n); const melodyData = new Float32Array(n); const pitch = new Float32Array(n);
     for (let i = 0; i < n; i++) {
@@ -689,6 +710,7 @@ export async function scanYouTubeAudio({ player, lengthSec = 0, rate = 2, onStag
     // 영상 시각 기준 엔벨로프로 다시 맞춤(200프레임/초)
     const R = 200; const n = Math.ceil(dur * R);
     const data = new Float32Array(n); const melodyData = new Float32Array(n); const pitch = new Float32Array(n);
+    const kick = new Float32Array(n); const snare = new Float32Array(n); const hat = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const c = map(i / R); if (c == null) continue;
       const fx = (c - capEnv.t0) * capEnv.rate; const fi = Math.floor(fx);
@@ -696,9 +718,10 @@ export async function scanYouTubeAudio({ player, lengthSec = 0, rate = 2, onStag
       data[i] = Math.max(capEnv.data[fi], capEnv.data[fi + 1]);
       if (capEnv.melodyData) melodyData[i] = Math.max(capEnv.melodyData[fi], capEnv.melodyData[fi + 1]);
       pitch[i] = capEnv.pitch[Math.round(fx)] || 0;
+      kick[i] = Math.max(capEnv.kick[fi], capEnv.kick[fi + 1]); snare[i] = Math.max(capEnv.snare[fi], capEnv.snare[fi + 1]); hat[i] = Math.max(capEnv.hat[fi], capEnv.hat[fi + 1]);
     }
     // 캡처 처리 지연(시험에서 일정하게 +25ms 늦음)을 보정
-    const env = { data, melodyData, rate: R, t0: -0.025, pitch };
+    const env = { data, melodyData, rate: R, t0: -0.025, pitch, kick, snare, hat };
     const a = analyzeEnvelope(env, dur);
     const out = { bpm: a.bpm, firstBeat: a.firstBeat, confidence: a.confidence, candidates: a.candidates, lengthSec: dur, env, scanRate: actualRate || r };
     onStage?.('done', out);
