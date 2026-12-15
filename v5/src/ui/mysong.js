@@ -390,6 +390,9 @@ export const mysongScreen = {
             if (!aborted) console.warn('[ui] scanYouTubeAudio', e);
             box.replaceChildren(h('p', { class: 'ui-method-msg' }, aborted ? '분석을 멈췄어요.' : (e?.message || '분석하지 못했어요.')),
               h('div', { class: 'ui-btn-row' },
+                e?.code === 'blocked' && !isLocal
+                  ? h('a', { class: 'btn btn-sm', href: 'https://github.com/heeilnam-netizen/rhythm-game/raw/main/rhythm-game-pc.zip', target: '_blank', rel: 'noopener' }, 'PC 실행 파일 받기(공유 없이 분석)')
+                  : '',
                 e?.code === 'blocked' && !opt.simpleShare
                   ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', onclick: () => run({ shareOnly: true, simpleShare: true }) }, icon('retry'), '다시 공유하기')
                   : h('button', { type: 'button', class: 'btn btn-sm', onclick: () => run() }, icon('retry'), '다시 분석'),
