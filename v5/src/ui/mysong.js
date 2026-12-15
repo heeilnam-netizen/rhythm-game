@@ -5,6 +5,7 @@ import { h } from '../core/dom.js';
 import { go, toast } from '../core/router.js';
 import * as Analyze from '../engine/analyze.js';
 import * as YT from '../engine/youtube.js';
+import * as YtLib from '../engine/ytlibrary.js';
 import { profile, getSettings, seg, page, fmtTime, isFileProtocol, canShareScreenAudio, isTouch, pref } from './common.js';
 import { playOptions } from './songs.js';
 import { icon } from './icons.js';
@@ -184,10 +185,54 @@ export const mysongScreen = {
         renderCard();
       }
 
+      const savedWrap = h('section', { class: 'card ui-wiz-card ui-yt-saved', hidden: true });
+      async function renderSavedList() {
+        const list = await YtLib.loadYtLibrary();
+        if (!list.length) { savedWrap.hidden = true; savedWrap.replaceChildren(); return; }
+        savedWrap.hidden = false;
+        const rows = list.map((it) => {
+          const thumb = h('img', { class: 'ui-yt-thumb', alt: '', loading: 'lazy', src: `https://i.ytimg.com/vi/${it.videoId}/mqdefault.jpg` });
+          thumb.addEventListener('error', () => thumb.replaceWith(h('span', { class: 'ui-yt-thumb ui-yt-thumb-ph' }, icon('youtube'))));
+          const playBtn = h('button', { type: 'button', class: 'btn btn-primary btn-sm' }, icon('play'), '바로 시작');
+          playBtn.addEventListener('click', () => {
+            const env = YtLib.unpackYtSongEnv(it);
+            Object.assign(W, {
+              source: 'youtube', file: null, isVideo: false,
+              videoId: it.videoId, ytUrl: `https://www.youtube.com/watch?v=${it.videoId}`, ytState: 'ok',
+              title: it.title, bpm: it.bpm, firstBeat: +it.firstBeat || 0, lengthSec: it.lengthSec || 0,
+              method: it.method || 'auto', bpmFrom: 'auto',
+              analysis: env ? { bpm: it.bpm, firstBeat: +it.firstBeat || 0, lengthSec: it.lengthSec || 0, confidence: 1, env } : null,
+              analyzed: !!env,
+            });
+            show(3);
+          });
+          const delBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': '삭제' }, '삭제');
+          delBtn.addEventListener('click', async () => {
+            await YtLib.deleteYtSong(it.videoId);
+            toast('목록에서 지웠어요.');
+            renderSavedList();
+          });
+          return h('div', { class: 'ui-src-card ui-yt-card', style: 'justify-content:space-between;gap:10px;flex-wrap:wrap' },
+            h('div', { style: 'display:flex;align-items:center;gap:10px;min-width:0;flex:1' },
+              thumb,
+              h('div', { class: 'ui-src-card-text' },
+                h('b', null, it.title),
+                h('small', null, `BPM ${Math.round(it.bpm)}${it.lengthSec ? ' · ' + fmtTime(it.lengthSec) : ''}${it.packedEnv ? ' · 멜로디 저장됨' : ''}`))),
+            h('div', { class: 'ui-btn-row', style: 'margin:0' }, playBtn, delBtn));
+        });
+        savedWrap.replaceChildren(
+          h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px' },
+            h('h2', { class: 'ui-wiz-h', style: 'margin:0' }, `저장된 유튜브 노래 (${list.length})`),
+            h('span', { class: 'ui-hint', style: 'margin:0' }, '재분석 없이 바로 플레이')),
+          ...rows);
+      }
+
       next.addEventListener('click', () => { if (ready()) { if (!W.title.trim()) W.title = W.source === 'file' ? stripExt(W.file?.name) : '유튜브 노래'; show(2); } });
-      body.append(h('section', { class: 'card ui-wiz-card' }, h('h2', { class: 'ui-wiz-h' }, '어떤 노래로 할까요?'), tiles, panel),
+      body.append(savedWrap,
+        h('section', { class: 'card ui-wiz-card' }, h('h2', { class: 'ui-wiz-h' }, '어떤 노래로 할까요?'), tiles, panel),
         h('div', { class: 'ui-sticky-cta ui-wiz-nav' }, W.source ? h('button', { type: 'button', class: 'btn btn-ghost btn-lg', onclick: () => { resetAll(); show(1); } }, '처음부터') : h('span'), next));
       renderPanel();
+      renderSavedList();
     }
 
     // ───────────── ② 빠르기
@@ -310,6 +355,14 @@ export const mysongScreen = {
       function ytAutoPanel() {
         const box = h('div', { class: 'ui-method-panel' });
         const isLocal = /^(localhost|127\.0\.0\.1)$/i.test(location.hostname);
+        let hasBridge = isLocal;
+        if (!isLocal && /^https?:$/.test(location.protocol)) {
+          const ac = new AbortController();
+          setTimeout(() => ac.abort(), 500);
+          fetch('http://localhost:8765/__kbrg_alive', { signal: ac.signal }).then((r) => r.text()).then((t) => {
+            if (t === 'kbrg5') { hasBridge = true; if (!W.analyzed && box.isConnected) intro(); }
+          }).catch(() => {});
+        }
         if (!canShareScreenAudio() && !isLocal) {
           box.append(
             h('p', { class: 'ui-method-msg' }, '이 브라우저에서는 화면 소리 공유를 지원하지 않아요.'),
@@ -324,18 +377,37 @@ export const mysongScreen = {
         let ctl = null;
         const mode = getSettings()?.analysisMode || 'browser';
         const intro = () => box.replaceChildren(
-          h('p', { class: 'ui-method-msg' }, isLocal ? (mode === 'python' ? 'Python HPSS(방법 B)로 보컬·멜로디를 분리해 정밀 분석해요.' : '브라우저 내장 분석(방법 A)으로 멜로디와 박자를 바로 분석해요.') : '노래를 2배속으로 한 번 들으면서 빠르기와 멜로디를 찾아요.'),
-          h('p', { class: 'ui-hint' }, isLocal ? (mode === 'python' ? '보통 10초 정도 걸려요. (설정에서 A/B 방식을 바꿀 수 있어요)' : '보통 3~5초 정도 걸려요. (설정에서 A/B 방식을 바꿀 수 있어요)') : '누르면 공유 창이 떠요. "이 탭"을 고르고 "탭 오디오 공유"를 켠 뒤 공유를 눌러 주세요.'),
-          h('button', { type: 'button', class: 'btn btn-primary', id: 'wizScan', onclick: () => run() }, icon('music'), '자동 분석 시작'));
+          h('p', { class: 'ui-method-msg' }, hasBridge ? (mode === 'python' ? 'Python HPSS(방법 B)로 보컬·멜로디를 분리해 정밀 분석해요.' : '브라우저 내장 분석(방법 A)으로 멜로디와 박자를 바로 분석해요.') : '노래를 2배속으로 한 번 들으면서 빠르기와 멜로디를 찾아요.'),
+          h('p', { class: 'ui-hint' }, hasBridge ? (mode === 'python' ? '보통 10초, 진짜 분리(Demucs)를 설치했으면 1~3분 걸려요. (설정에서 A/B 방식을 바꿀 수 있어요)' : '보통 3~5초 정도 걸려요. (설정에서 A/B 방식을 바꿀 수 있어요)') : '누르면 공유 창이 떠요. "이 탭"을 고르고 "탭 오디오 공유"를 켠 뒤 공유를 눌러 주세요.'),
+          h('button', { type: 'button', class: 'btn btn-primary', id: 'wizScan', onclick: () => run() }, icon('music'), '자동 분석 시작'),
+          savedSlot);
+        // 이미 분석해 둔 곡이면 저장된 분석을 그대로 써서 매번 같은 건반이 나오게 함
+        const savedSlot = h('div');
+        if (W.videoId) YtLib.loadYtLibrary().then((list) => {
+          const it = (list || []).find((x) => x.videoId === W.videoId && x.packedEnv);
+          if (!it || !savedSlot.isConnected || W.analyzed) return;
+          const env = YtLib.unpackYtSongEnv(it);
+          if (!env) return;
+          savedSlot.replaceChildren(
+            h('p', { class: 'ui-hint', style: 'margin-top:10px' }, `이 곡은 이미 분석해 둔 기록이 있어요 (빠르기 ${Math.round(it.bpm)}). 저장된 분석을 쓰면 언제나 같은 건반이 나와요.`),
+            h('button', { type: 'button', class: 'btn btn-sm btn-primary', onclick: () => {
+              const r = { bpm: it.bpm, firstBeat: it.firstBeat, lengthSec: it.lengthSec, env, confidence: 1 };
+              W.analysis = r; W.analyzed = true;
+              if (it.lengthSec > 0 && !W.lengthSec) W.lengthSec = it.lengthSec;
+              Analyze.cacheYouTubeAnalysis?.(W.videoId, r);
+              setBpm(it.bpm, 'auto', { firstBeat: +it.firstBeat || 0 });
+              done();
+            } }, '저장된 분석 쓰기'));
+        }).catch(() => {});
         const run = async (opt = {}) => {
           const shareOnly = opt.shareOnly === true; // 새 클릭으로 화면 공유만 다시
           ctl = new AbortController();
-          const msg = h('p', { class: 'ui-method-msg', 'aria-live': 'polite' }, isLocal ? '유튜브 음원을 불러오는 중이에요…' : '공유 창에서 "이 탭"과 "탭 오디오 공유"를 골라 주세요.');
+          const msg = h('p', { class: 'ui-method-msg', 'aria-live': 'polite' }, hasBridge ? '유튜브 음원을 불러오는 중이에요…' : '공유 창에서 "이 탭"과 "탭 오디오 공유"를 골라 주세요.');
           box.replaceChildren(msg, bar, h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => ctl?.abort() }, '멈추기'));
           bar.firstChild.style.width = '8%';
           try {
             let r = null;
-            if (!shareOnly && isLocal && mode === 'python' && typeof Analyze.analyzeYouTubePython === 'function') {
+            if (!shareOnly && hasBridge && mode === 'python' && typeof Analyze.analyzeYouTubePython === 'function') {
               try {
                 r = await Analyze.analyzeYouTubePython(W.videoId, { signal: ctl.signal, onStage: (st) => {
                   if (st === 'downloading') { msg.textContent = 'Python HPSS로 멜로디 분리·분석 중… (약 10초)'; bar.firstChild.style.width = '40%'; }
@@ -345,7 +417,7 @@ export const mysongScreen = {
                 if (e?.code !== 'no-local-yt') throw e;
               }
             }
-            if (!r && !shareOnly && isLocal && typeof Analyze.analyzeYouTubeServer === 'function') {
+            if (!r && !shareOnly && hasBridge && typeof Analyze.analyzeYouTubeServer === 'function') {
               try {
                 r = await Analyze.analyzeYouTubeServer(W.videoId, { signal: ctl.signal, onStage: (st) => {
                   if (st === 'downloading') { msg.textContent = '유튜브 음원을 내려받는 중…'; bar.firstChild.style.width = '30%'; }
@@ -384,6 +456,20 @@ export const mysongScreen = {
             if (r?.lengthSec > 0 && !W.lengthSec) W.lengthSec = r.lengthSec;
             Analyze.cacheYouTubeAnalysis?.(W.videoId, r);
             if (validBpm(r.bpm)) setBpm(r.bpm, 'auto', { firstBeat: +r.firstBeat || 0 });
+            if (validBpm(r.bpm) && W.videoId) {
+              YtLib.saveYtSong({
+                videoId: W.videoId,
+                title: (W.title || '').trim() || '유튜브 노래',
+                bpm: r.bpm,
+                firstBeat: +r.firstBeat || 0,
+                lengthSec: W.lengthSec || r.lengthSec || 0,
+                method: 'auto',
+                env: r.env || null,
+              }).then((saved) => {
+                if (saved?.ghSync?.ok) toast('깃허브에도 악보를 업로드했어요!', { kind: 'good' });
+                else if (saved?.ghSync?.error) toast('로컬에는 저장됐지만 깃허브 업로드 실패: ' + saved.ghSync.error, { kind: 'warn' });
+              });
+            }
             done();
           } catch (e) {
             const aborted = e?.code === 'aborted' || ctl?.signal.aborted;
@@ -544,6 +630,9 @@ export const mysongScreen = {
         const song = W.source === 'file'
           ? { type: 'file', file: W.file, isVideo: W.isVideo, title, bpm: W.bpm, firstBeat: +W.firstBeat || 0, lengthSec: W.lengthSec || 0, key: `file:${W.file.name}:${W.file.size}` }
           : { type: 'youtube', videoId: W.videoId, title, bpm: W.bpm, firstBeat: +W.firstBeat || 0, lengthSec: W.lengthSec, env: W.analysis?.env || null };
+        if (song.type === 'youtube' && song.videoId && validBpm(song.bpm)) {
+          YtLib.saveYtSong({ videoId: song.videoId, title: song.title, bpm: song.bpm, firstBeat: song.firstBeat, lengthSec: song.lengthSec, method: W.method || 'auto', env: song.env });
+        }
         if (song.type === 'file' && !song.file) { toast('파일을 다시 골라 주세요.', { kind: 'warn' }); show(1); return; }
         go('play', { song, difficulty, from: 'mysong' });
       });

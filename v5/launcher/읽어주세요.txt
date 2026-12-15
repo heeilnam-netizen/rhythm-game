@@ -18,4 +18,17 @@
 - 다른 컴퓨터·휴대폰에서 같이 하려면 실행기 말고 인터넷 주소(GitHub Pages)를 쓰세요.
 - 그냥 index.html 파일을 두 번 눌러 열면(file://) 유튜브 곡이 재생되지 않아요.
 
-폴더에 있어야 하는 파일: 게임실행.bat, launcher.ps1, index.html
+유튜브 자동 분석 (설정 → 멜로디 분석 방식)
+- A(브라우저): 설치 없이 바로. 보컬과 반주를 완전히 나누지는 못해요.
+- B(Python 정밀): Python 과 yt-dlp 가 필요해요. 명령 창에서 한 번만:
+    pip install yt-dlp av scipy numpy
+- B를 더 정확하게(진짜 보컬·드럼 분리, 선택): 명령 창에서 한 번만
+    pip install demucs
+  처음 분석할 때 분리 모델을 한 번 내려받고, 곡마다 1~3분 걸려요.
+  설치하지 않으면 예전 방식(빠름)으로 자동으로 분석해요.
+- 한 번 분석한 곡은 저장돼서, 다음부터 "저장된 분석 쓰기"를 누르면 언제나 같은 건반이 나와요.
+
+보안
+- 이 실행기는 이 컴퓨터와 게임 주소(heeilnam-netizen.github.io)에서 오는 요청만 받아요.
+
+폴더에 있어야 하는 파일: 게임실행.bat, launcher.ps1, index.html, analyze_audio.py

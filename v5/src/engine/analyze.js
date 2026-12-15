@@ -320,6 +320,12 @@ export function packEnv(env) {
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return { v: 2, r: dstR, t0: env.t0 || 0, b: btoa(bin) };
 }
+/** 채보를 매번 똑같이: 저장·공유되는 압축본(40Hz)과 똑같은 데이터로 바꿔서 채보를 만든다 */
+export function canonicalEnv(env) {
+  if (!env || env._canon || !env.kick) return env;
+  const u = unpackEnv(packEnv(env));
+  return u || env;
+}
 export function unpackEnv(pk) {
   if (!pk || typeof pk.b !== 'string' || !pk.r) return null;
   try {
@@ -329,6 +335,7 @@ export function unpackEnv(pk) {
       const o = { data: new Float32Array(n), melodyData: new Float32Array(n), kick: new Float32Array(n), snare: new Float32Array(n), hat: new Float32Array(n), pitch: new Float32Array(n), rate: pk.r, t0: +pk.t0 || 0 };
       ['data', 'melodyData', 'kick', 'snare', 'hat'].forEach((k, c) => { for (let i = 0; i < n; i++) o[k][i] = bin.charCodeAt(i * S + c) / 255; });
       for (let i = 0; i < n; i++) { const pEnc = bin.charCodeAt(i * S + 5) | (bin.charCodeAt(i * S + 6) << 8); o.pitch[i] = pEnc ? pEnc / 4000 : 0; }
+      o._canon = true;
       return o;
     }
     const n = Math.floor(bin.length / 4);
@@ -363,15 +370,20 @@ export async function decodeToMono(file, { signal } = {}) {
   return decodeBufferToMono(buf, { signal });
 }
 
+function localApiBase() {
+  if (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname)) return '';
+  return 'http://localhost:8765';
+}
+
 /** 로컬 런처(/__yt_audio)가 있을 때 유튜브 오디오를 직접 받아 멜로디·박자 분석 */
 export async function analyzeYouTubeServer(videoId, { onStage, signal } = {}) {
-  if (!/^https?:$/.test(location.protocol) || !/^(localhost|127\.0\.0\.1)$/i.test(location.hostname)) {
+  if (!/^https?:$/.test(location.protocol)) {
     throw codeErr('no-local-yt', '로컬 실행기에서만 직접 다운로드 분석이 돼요.');
   }
   onStage?.('downloading');
   let res;
   try {
-    res = await fetch(`/__yt_audio?id=${encodeURIComponent(videoId)}`, { signal });
+    res = await fetch(`${localApiBase()}/__yt_audio?id=${encodeURIComponent(videoId)}`, { signal, headers: { 'X-KBRG': '1' } });
   } catch (e) {
     if (signal?.aborted) throw codeErr('aborted', '취소했어요.');
     throw codeErr('no-local-yt', '로컬 오디오 서버에 연결하지 못했어요.');
@@ -403,13 +415,13 @@ function b64ToF32(b64) {
 
 /** 방법 B: 로컬 Python HPSS(보컬·멜로디 분리) 정밀 분석 */
 export async function analyzeYouTubePython(videoId, { onStage, signal } = {}) {
-  if (!/^https?:$/.test(location.protocol) || !/^(localhost|127\.0\.0\.1)$/i.test(location.hostname)) {
+  if (!/^https?:$/.test(location.protocol)) {
     throw codeErr('no-local-yt', 'Python 정밀 분석은 PC 로컬 실행기에서만 쓸 수 있어요.');
   }
   onStage?.('downloading');
   let res;
   try {
-    res = await fetch(`/__yt_analyze?id=${encodeURIComponent(videoId)}`, { signal });
+    res = await fetch(`${localApiBase()}/__yt_analyze?id=${encodeURIComponent(videoId)}`, { signal, headers: { 'X-KBRG': '1' } });
   } catch (e) {
     if (signal?.aborted) throw codeErr('aborted', '취소했어요.');
     throw codeErr('no-local-yt', '로컬 Python 분석기에 연결하지 못했어요.');
@@ -429,6 +441,9 @@ export async function analyzeYouTubePython(videoId, { onStage, signal } = {}) {
     data: b64ToF32(j.dataB64),
     melodyData: b64ToF32(j.melodyB64),
     pitch: b64ToF32(j.pitchB64),
+    ...(j.kickB64 ? { kick: b64ToF32(j.kickB64) } : {}),
+    ...(j.snareB64 ? { snare: b64ToF32(j.snareB64) } : {}),
+    ...(j.hatB64 ? { hat: b64ToF32(j.hatB64) } : {}),
   };
   const a = analyzeEnvelope(env, +j.lengthSec || (env.data.length / env.rate));
   const out = { bpm: a.bpm, firstBeat: a.firstBeat, confidence: a.confidence, candidates: a.candidates, lengthSec: +j.lengthSec || a.lengthSec, env, scanRate: 0, mode: 'python' };

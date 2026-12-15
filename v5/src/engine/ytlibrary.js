@@ -1,0 +1,345 @@
+// [소유: 엔진 팀] 유튜브 분석 곡 + 압축 멜로디/건반 데이터 영구 보관소.
+// 3중 저장/조회:
+//  1) 브라우저 IndexedDB ('sb5-yt-library') — 캐시 유지 시 즉시 사용
+//  2) 로컬 런처 API (/__yt_library) — PC 디스크 yt-library.json 영구 저장(캐시 삭제 무관)
+//  3) 정적 파일 (./yt-library.json) — GitHub Pages 배포 시 읽기 전용 공유 목록
+import { packEnv, unpackEnv } from './analyze.js';
+import { storage } from '../core/storage.js';
+
+const DB_NAME = 'sb5-yt-library';
+const STORE = 'songs';
+const GH_AUTH_KEY = 'gh-auth';
+const DEFAULT_GH_REPO = 'heeilnam-netizen/rhythm-game';
+// 관리자(업로드 가능) GitHub 계정. 이 계정으로 로그인한 기기에서만 GitHub 업로드를 해요.
+// 다른 사람은 접속·플레이·점수·아이디 기록(각자 기기에 저장)은 모두 그대로 할 수 있어요.
+export const ADMIN_LOGINS = ['heeilnam-netizen'];
+const LAUNCHER_HDR = { 'X-KBRG': '1' };
+let staticCache = null;
+
+function localApiBase() {
+  if (typeof location === 'undefined') return 'http://localhost:8765';
+  if (/^(localhost|127\.0\.0\.1)$/i.test(location.hostname)) return '';
+  return 'http://localhost:8765';
+}
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') { resolve(null); return; }
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'videoId' });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbGetAll() {
+  try {
+    const db = await openDb();
+    if (!db) return [];
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORE, 'readonly');
+      const req = tx.objectStore(STORE).getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    });
+  } catch { return []; }
+}
+
+async function idbPut(entry) {
+  try {
+    const db = await openDb();
+    if (!db) return false;
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).put(entry);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    });
+  } catch { return false; }
+}
+
+async function idbDelete(videoId) {
+  try {
+    const db = await openDb();
+    if (!db) return false;
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).delete(videoId);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    });
+  } catch { return false; }
+}
+
+async function fetchJsonSafe(url, opts = {}, timeoutMs = 2500) {
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), timeoutMs);
+    const res = await fetch(url, { ...opts, signal: ctl.signal });
+    clearTimeout(t);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch { return null; }
+}
+
+function normalizeEntry(raw) {
+  if (!raw || !raw.videoId || !/^[A-Za-z0-9_-]{11}$/.test(raw.videoId)) return null;
+  const bpm = Number(raw.bpm);
+  if (!(bpm >= 40 && bpm <= 300)) return null;
+  return {
+    videoId: raw.videoId,
+    title: String(raw.title || '유튜브 노래').slice(0, 60),
+    bpm: Math.round(bpm * 100) / 100,
+    firstBeat: Math.max(0, Number(raw.firstBeat) || 0),
+    lengthSec: Math.max(0, Number(raw.lengthSec) || 0),
+    method: raw.method || 'auto',
+    packedEnv: raw.packedEnv || (raw.env ? packEnv(raw.env) : null),
+    updatedAt: Number(raw.updatedAt) || 0,
+  };
+}
+
+function mergeLists(...lists) {
+  const byId = new Map();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const raw of list) {
+      const e = normalizeEntry(raw);
+      if (!e) continue;
+      const prev = byId.get(e.videoId);
+      if (!prev) { byId.set(e.videoId, e); continue; }
+      const pickNew = (!prev.packedEnv && e.packedEnv) || (!!e.packedEnv === !!prev.packedEnv && e.updatedAt >= prev.updatedAt);
+      if (pickNew) byId.set(e.videoId, e);
+    }
+  }
+  return [...byId.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
+export async function loadYtLibrary() {
+  const isHttp = typeof location !== 'undefined' && /^https?:$/.test(location.protocol);
+  const auth = isAdmin() ? getGhAuth() : null;
+  const [idbList, localData, staticData, ghData] = await Promise.all([
+    idbGetAll(),
+    isHttp ? fetchJsonSafe(`${localApiBase()}/__yt_library`) : Promise.resolve(null),
+    isHttp && !staticCache ? fetchJsonSafe('./yt-library.json', {}, 2000).then((d) => { staticCache = d || { songs: [] }; return staticCache; }) : Promise.resolve(staticCache),
+    auth?.token && auth?.repo ? fetchGhLibrary(auth).catch(() => null) : Promise.resolve(null),
+  ]);
+  const localSongs = Array.isArray(localData) ? localData : (localData?.songs || []);
+  const staticSongs = Array.isArray(staticData) ? staticData : (staticData?.songs || []);
+  const ghSongs = ghData?.songs || [];
+  return mergeLists(staticSongs, ghSongs, idbList, localSongs);
+}
+
+export async function saveYtSong(song) {
+  const entry = normalizeEntry({
+    ...song,
+    packedEnv: song.packedEnv || (song.env ? packEnv(song.env) : null),
+    updatedAt: Date.now(),
+  });
+  if (!entry) return null;
+  await idbPut(entry);
+  if (typeof location !== 'undefined' && /^https?:$/.test(location.protocol)) {
+    await fetchJsonSafe(`${localApiBase()}/__yt_library`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...LAUNCHER_HDR },
+      body: JSON.stringify(entry),
+    }, 4000);
+  }
+  const auth = getGhAuth();
+  if (isAdmin() && auth.autoUpload !== false) {
+    try {
+      const all = await loadYtLibrary();
+      const merged = mergeLists(all, [entry]);
+      const gh = await pushGhLibrary(merged, `Add/Update ${entry.title} (${entry.videoId})`);
+      return { ...entry, ghSync: gh };
+    } catch (e) {
+      return { ...entry, ghSync: { ok: false, error: e?.message || 'upload failed' } };
+    }
+  }
+  return entry;
+}
+
+export async function deleteYtSong(videoId) {
+  if (!videoId) return false;
+  await idbDelete(videoId);
+  if (typeof location !== 'undefined' && /^https?:$/.test(location.protocol)) {
+    await fetchJsonSafe(`${localApiBase()}/__yt_library?id=${encodeURIComponent(videoId)}`, {
+      method: 'DELETE', headers: LAUNCHER_HDR,
+    }, 3000);
+  }
+  const auth = getGhAuth();
+  if (isAdmin() && auth.autoUpload !== false) {
+    try {
+      const all = (await loadYtLibrary()).filter((s) => s.videoId !== videoId);
+      await pushGhLibrary(all, `Remove ${videoId}`, true);
+    } catch {}
+  }
+  return true;
+}
+
+export function unpackYtSongEnv(entry) {
+  if (!entry) return null;
+  if (entry.env) return entry.env;
+  if (entry.packedEnv) return unpackEnv(entry.packedEnv);
+  return null;
+}
+
+// ───────────── GitHub 로그인 및 yt-library.json 자동 업로드
+function toBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function fromBase64Utf8(b64) {
+  const bin = atob(String(b64 || '').replace(/\s+/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+export function getGhAuth() {
+  const a = storage.get(GH_AUTH_KEY, null);
+  if (!a || typeof a !== 'object') return { repo: DEFAULT_GH_REPO, branch: 'main', token: '', user: '', autoUpload: true };
+  return {
+    repo: String(a.repo || DEFAULT_GH_REPO).trim(),
+    branch: String(a.branch || 'main').trim() || 'main',
+    token: String(a.token || '').trim(),
+    user: String(a.user || '').trim(),
+    autoUpload: a.autoUpload !== false,
+    expiresAt: String(a.expiresAt || ''),
+  };
+}
+
+/** 관리자 계정으로 로그인된 기기인지 (업로드 버튼·자동 업로드는 이때만) */
+export function isAdmin() {
+  const a = getGhAuth();
+  return !!(a.token && a.user && ADMIN_LOGINS.includes(a.user.toLowerCase()) && a.repo.toLowerCase() === DEFAULT_GH_REPO);
+}
+
+/** 토큰 만료까지 남은 날 (모르면 null) */
+export function tokenDaysLeft() {
+  const t = Date.parse(getGhAuth().expiresAt || '');
+  return Number.isFinite(t) ? Math.floor((t - Date.now()) / 86400000) : null;
+}
+
+export function setGhAuth(next) {
+  const prev = getGhAuth();
+  const merged = { ...prev, ...next };
+  storage.set(GH_AUTH_KEY, merged);
+  return merged;
+}
+
+export function logoutGh() {
+  const prev = getGhAuth();
+  storage.set(GH_AUTH_KEY, { repo: prev.repo || DEFAULT_GH_REPO, branch: prev.branch || 'main', token: '', user: '', autoUpload: true });
+}
+
+function ghHeaders(token) {
+  const h = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+  if (token) h.Authorization = `Bearer ${token}`;
+  return h;
+}
+
+export async function loginGh({ token, repo, branch = 'main' }) {
+  const tk = String(token || '').trim();
+  const rp = String(repo || DEFAULT_GH_REPO).trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
+  const br = String(branch || 'main').trim() || 'main';
+  if (!tk) throw new Error('GitHub 토큰을 입력해 주세요.');
+  if (!/^[^/\s]+\/[^/\s]+$/.test(rp)) throw new Error('저장소 형식이 올바르지 않아요. (예: owner/repo)');
+
+  const uRes = await fetch('https://api.github.com/user', { headers: ghHeaders(tk) });
+  if (!uRes.ok) throw new Error(uRes.status === 401 ? '토큰이 올바르지 않거나 만료됐어요.' : `GitHub 로그인 실패 (${uRes.status})`);
+  const uData = await uRes.json();
+  const login = String(uData.login || '').toLowerCase();
+  if (!ADMIN_LOGINS.includes(login)) throw new Error('관리자 계정만 로그인할 수 있어요. (게임은 로그인 없이 그대로 하면 돼요)');
+  if (rp.toLowerCase() !== DEFAULT_GH_REPO) throw new Error(`업로드는 ${DEFAULT_GH_REPO} 저장소만 돼요.`);
+  // 옛날식(classic) 토큰은 X-OAuth-Scopes 가 보여요. 'repo' 범위면 모든 저장소를 고칠 수 있어 위험해요.
+  const scopes = (uRes.headers.get('x-oauth-scopes') || '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (scopes.includes('repo') || scopes.includes('delete_repo') || scopes.includes('admin:org')) {
+    throw new Error('이 토큰은 모든 저장소를 바꿀 수 있는 넓은 권한이에요. 안내대로 "rhythm-game 저장소 전용 토큰"을 새로 만들어 넣어 주세요.');
+  }
+  const expiresAt = uRes.headers.get('github-authentication-token-expiration') || '';
+
+  const rRes = await fetch(`https://api.github.com/repos/${rp}`, { headers: ghHeaders(tk) });
+  if (!rRes.ok) throw new Error(rRes.status === 404 ? `저장소(${rp})를 찾을 수 없어요.` : `저장소 확인 실패 (${rRes.status})`);
+  const rData = await rRes.json();
+  if (rData.permissions && rData.permissions.push === false) throw new Error('이 저장소에 업로드(push) 권한이 없어요.');
+
+  return setGhAuth({ token: tk, repo: rp, branch: br, user: uData.login, autoUpload: true, expiresAt });
+}
+
+async function getGhFile(auth, filePath) {
+  const url = `https://api.github.com/repos/${auth.repo}/contents/${filePath}?ref=${encodeURIComponent(auth.branch || 'main')}`;
+  const res = await fetch(url, { headers: ghHeaders(auth.token) });
+  if (res.status === 404) return { sha: null, text: '' };
+  if (!res.ok) throw new Error(`GitHub 조회 실패 (${res.status})`);
+  const data = await res.json();
+  return { sha: data.sha || null, text: data.content ? fromBase64Utf8(data.content) : '' };
+}
+
+async function putGhFile(auth, filePath, textContent, message, sha = null) {
+  const body = {
+    message,
+    content: toBase64Utf8(textContent),
+    branch: auth.branch || 'main',
+  };
+  if (sha) body.sha = sha;
+  const res = await fetch(`https://api.github.com/repos/${auth.repo}/contents/${filePath}`, {
+    method: 'PUT',
+    headers: { ...ghHeaders(auth.token), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.message || `GitHub 업로드 실패 (${filePath}: ${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchGhLibrary(auth = getGhAuth()) {
+  if (!auth?.repo) return { sha: null, songs: [] };
+  const f = await getGhFile(auth, 'yt-library.json');
+  let parsed = {};
+  try { if (f.text) parsed = JSON.parse(f.text); } catch {}
+  return { sha: f.sha, songs: Array.isArray(parsed.songs) ? parsed.songs : [] };
+}
+
+export async function pushGhLibrary(songsList = null, message = 'Update yt-library.json', replace = false) {
+  const auth = getGhAuth();
+  if (!isAdmin()) throw new Error('관리자 로그인이 필요해요.');
+  const remote = await fetchGhLibrary(auth);
+  const localSongs = songsList || await loadYtLibrary();
+  const finalSongs = replace ? mergeLists(localSongs) : mergeLists(remote.songs, localSongs);
+  await putGhFile(auth, 'yt-library.json', JSON.stringify({ songs: finalSongs }), message, remote.sha);
+  staticCache = { songs: finalSongs };
+  return { ok: true, count: finalSongs.length };
+}
+
+function buildStamp(html) {
+  const m = /<meta name="kbrg-build" content="([^"]+)"/.exec(html || '');
+  return m ? Date.parse(m[1]) || 0 : 0;
+}
+
+/** 악보 목록을 올리고, PC 실행기(localhost)에서 열었을 때만 그 PC의 게임 파일(index.html)도 올려요.
+ *  이미 올라가 있는 게임이 더 새 버전이면 게임 파일은 건너뛰어요(옛 버전으로 덮어쓰기 방지). */
+export async function pushGhDeploy(onStage) {
+  if (!isAdmin()) throw new Error('관리자 로그인이 필요해요.');
+  const auth = getGhAuth();
+  onStage?.('악보 목록 올리는 중…');
+  const libRes = await pushGhLibrary(null, 'Deploy yt-library.json');
+  const onLauncher = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1)$/i.test(location.hostname);
+  if (!onLauncher) return { ok: true, count: libRes.count, html: 'skip-online' };
+  const res = await fetch('./index.html', { cache: 'no-store' }).catch(() => null);
+  const htmlText = res?.ok ? await res.text() : '';
+  if (!htmlText || !/<meta name="kbrg-build"/.test(htmlText)) return { ok: true, count: libRes.count, html: 'skip-nofile' };
+  onStage?.('게임 파일 확인 중…');
+  const remoteHtml = await getGhFile(auth, 'index.html');
+  if (buildStamp(remoteHtml.text) >= buildStamp(htmlText)) return { ok: true, count: libRes.count, html: 'skip-older' };
+  onStage?.('게임 파일 올리는 중…');
+  await putGhFile(auth, 'index.html', htmlText, 'Deploy index.html (PC 실행기)', remoteHtml.sha);
+  return { ok: true, count: libRes.count, html: 'uploaded' };
+}

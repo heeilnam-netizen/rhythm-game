@@ -2,6 +2,7 @@
 import { h } from '../core/dom.js';
 import { go, modal } from '../core/router.js';
 import * as Songs from '../engine/songs.js';
+import * as YtLib from '../engine/ytlibrary.js';
 import { profile, getSettings, saveSettings, pref, setPref, seg, stepper, DIFFS, diffLabel, fmtClock, findRecord, isTouch, page } from './common.js';
 import { icon } from './icons.js';
 
@@ -47,6 +48,8 @@ export const songsScreen = {
     touchDefaultOnce();
     const list = h('div', { class: 'ui-song-list', role: 'list' });
     const opts = playOptions({ onChange: () => renderList() });
+    let ytSongs = [];
+    YtLib.loadYtLibrary().then((rows) => { ytSongs = rows || []; renderList(); }).catch(() => {});
 
     function renderList() {
       const diff = opts.getDifficulty();
@@ -67,9 +70,21 @@ export const songsScreen = {
           h('span', { class: 'ui-song-best' }, rec?.rank ? h('span', { class: 'ui-rank ui-rank-' + rec.rank }, rec.rank) : h('span', { class: 'ui-song-new' }, '처음'),
             h('span', { class: 'ui-song-go' }, icon('play')))));
       });
+      ytSongs.forEach((yt, idx) => {
+        const [c1, c2] = SONG_ART[(idx + 2) % SONG_ART.length];
+        list.append(h('button', { type: 'button', role: 'listitem', class: 'ui-song', 'data-yt': yt.videoId, style: `--c1:${c1};--c2:${c2}`, onclick: () => askYt(yt) },
+          h('span', { class: 'ui-song-art', 'aria-hidden': 'true' }, icon('youtube'), h('span', { class: 'ui-song-lv' }, 'YT')),
+          h('span', { class: 'ui-song-info' },
+            h('span', { class: 'ui-song-title' }, yt.title),
+            h('span', { class: 'ui-song-artist' }, yt.packedEnv ? '유튜브 · 악보 저장됨' : '유튜브'),
+            h('span', { class: 'ui-song-chips' },
+              h('span', { class: 'ui-chip' }, '빠르기 ' + Math.round(yt.bpm)),
+              yt.lengthSec ? h('span', { class: 'ui-chip' }, icon('clock'), fmtClock(yt.lengthSec)) : null)),
+          h('span', { class: 'ui-song-best' }, h('span', { class: 'ui-song-go' }, icon('play')))));
+      });
       list.append(h('button', { type: 'button', role: 'listitem', class: 'ui-song ui-song-mine', onclick: () => go('mysong') },
         h('span', { class: 'ui-song-art', 'aria-hidden': 'true' }, icon('plus')),
-        h('span', { class: 'ui-song-info' }, h('span', { class: 'ui-song-title' }, '내 노래로 하기'), h('span', { class: 'ui-song-artist' }, '내 파일이나 유튜브 링크로 만들어요')),
+        h('span', { class: 'ui-song-info' }, h('span', { class: 'ui-song-title' }, '내 노래로 하기'), h('span', { class: 'ui-song-artist' }, '새 파일이나 유튜브 링크로 만들어요')),
         h('span', { class: 'ui-song-best' }, h('span', { class: 'ui-song-go' }, icon('next')))));
     }
 
@@ -79,6 +94,19 @@ export const songsScreen = {
         title: song.title,
         lines: [['난이도', diffLabel(diff)], ['건반', s.keys + '개'], ['노트 속도', (+s.speed).toFixed(1) + '배']],
         onStart: () => go('play', { song: { type: 'original', id: song.id, title: song.title }, difficulty: diff, from: 'songs' }),
+      });
+    }
+
+    function askYt(yt) {
+      const diff = opts.getDifficulty(); const s = getSettings();
+      confirmStart({
+        title: yt.title,
+        lines: [['난이도', diffLabel(diff)], ['건반', s.keys + '개'], ['노트 속도', (+s.speed).toFixed(1) + '배']],
+        onStart: () => go('play', {
+          song: { type: 'youtube', videoId: yt.videoId, title: yt.title, bpm: yt.bpm, firstBeat: +yt.firstBeat || 0, lengthSec: yt.lengthSec || 0, env: YtLib.unpackYtSongEnv(yt) },
+          difficulty: diff,
+          from: 'songs',
+        }),
       });
     }
 

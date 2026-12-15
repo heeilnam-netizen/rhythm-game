@@ -121,7 +121,8 @@
 .ch-shop{display:grid;grid-template-columns:minmax(260px,38%) 1fr;gap:16px;padding:16px;max-width:1200px;margin:0 auto;width:100%;min-height:0;flex:1}
 .ch-shop-left{display:flex;flex-direction:column;gap:10px;min-height:0;position:sticky;top:0;align-self:start}
 .ch-preview{position:relative;height:min(62vh,560px);min-height:300px;border-radius:22px;overflow:hidden;border:1px solid var(--line-strong,rgba(190,176,255,.32));box-shadow:0 12px 30px rgba(0,0,0,.4)}
-.ch-try{position:absolute;left:10px;right:10px;bottom:10px;z-index:6;display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:14px;background:rgba(13,11,43,.86);backdrop-filter:blur(6px);font-weight:800;font-size:.9rem}
+.ch-try{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:14px;background:rgba(24,20,63,.95);border:1px solid var(--line-strong,rgba(190,176,255,.32));font-weight:800;font-size:.9rem}
+.ch-try[hidden]{display:none}
 .ch-try span{flex:1}
 .ch-moodbar{display:flex;gap:6px;flex-wrap:wrap}
 .ch-moodbar .btn{flex:1 1 0;min-width:44px;padding:.4em .5em;font-size:.82rem}

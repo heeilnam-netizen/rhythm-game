@@ -23,7 +23,6 @@ export const shopScreen = {
 
     const preview = h('div', { class: 'ch-preview' });
     const tryBar = h('div', { class: 'ch-try', hidden: true });
-    preview.append(tryBar);
     const moodBar = h('div', { class: 'ch-moodbar', role: 'group', 'aria-label': '표정 미리 보기' });
     const wallet = h('span', { class: 'ch-wallet' });
     const tabs = h('div', { class: 'ch-tabs', role: 'tablist', 'aria-label': '꾸미기 종류' });
@@ -32,13 +31,12 @@ export const shopScreen = {
     const msg = h('p', { class: 'ch-msg', role: 'status', 'aria-live': 'polite' });
 
     el.append(h('div', { class: 'ch-shop' },
-      h('div', { class: 'ch-shop-left' }, preview, moodBar),
+      h('div', { class: 'ch-shop-left' }, preview, tryBar, moodBar),
       h('div', { class: 'ch-shop-right' },
         h('div', { class: 'ch-shop-head' }, h('h1', null, '꾸미기'), wallet),
         tabs, msg, adjBox, grid)));
 
     const av = createAvatar(preview, { character: p0.character, equip: p0.equip, adjust: p0.adjust, view: 'card', mood });
-    preview.append(tryBar); // 아바타 위에
 
     for (const [m, label] of MOOD_BTNS) moodBar.append(h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-mood': m, onclick: () => { mood = m; av.setMood(m); syncMood(); } }, label));
     function syncMood() { moodBar.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mood === mood))); }

@@ -7,7 +7,7 @@ import { buildOriginalChart, getSongDef, ORIGINAL_SONGS } from './songs.js';
 import { buildCustomChart, hashStr } from './chart.js';
 import { getAudioContext, unlockAudio, SoundBus, SynthPlayer } from './audio.js';
 import { SynthClock, MediaClock, YouTubeClock, LeadInClock, TailClock } from './clock.js';
-import { envelopeForFile, cachedYouTubeAnalysis } from './analyze.js';
+import { envelopeForFile, cachedYouTubeAnalysis, canonicalEnv } from './analyze.js';
 import { createPlayer, youtubeErrorMessage } from './youtube.js';
 
 export const KEYMAP = {
@@ -181,13 +181,13 @@ class Game {
       this.endSong = Math.max(this.chart.lengthSec + 0.2, this.chart.lastNoteEnd + WIN.good + 0.3);
     } else if (s.type === 'file') {
       let env = null;
-      try { env = await envelopeForFile(s.file); } catch (e) { console.warn('envelope', e); }
+      try { env = canonicalEnv(await envelopeForFile(s.file)); } catch (e) { console.warn('envelope', e); }
       if (this.destroyed) return;
       const lengthSec = s.lengthSec || 0;
       this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: lengthSec || 180, difficulty: this.difficulty, keys: this.keys, env, seed: hashStr(s.key || s.title || 'file') });
       this.lengthSec = lengthSec;
     } else if (s.type === 'youtube') {
-      const ytEnv = s.env || cachedYouTubeAnalysis(s.videoId)?.env || null;
+      const ytEnv = canonicalEnv(s.env || cachedYouTubeAnalysis(s.videoId)?.env || null);
       this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: s.lengthSec || 180, difficulty: this.difficulty, keys: this.keys, env: ytEnv, seed: hashStr(s.videoId || 'yt') });
       this.lengthSec = s.lengthSec || 0;
     } else throw new Error('알 수 없는 곡 종류예요.');
@@ -259,7 +259,7 @@ class Game {
     if (this.destroyed) return;
     if (!this.lengthSec && Number.isFinite(el.duration)) {
       this.lengthSec = el.duration;
-      this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: el.duration, difficulty: this.difficulty, keys: this.keys, env: await envelopeForFile(s.file).catch(() => null), seed: hashStr(s.key || s.title || 'file') });
+      this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: el.duration, difficulty: this.difficulty, keys: this.keys, env: canonicalEnv(await envelopeForFile(s.file).catch(() => null)), seed: hashStr(s.key || s.title || 'file') });
       this.judge = new Judge(this.chart.notes, { difficulty: this.difficulty, onJudge: (ev) => this.onJudge(ev) });
     }
     this.on(el, 'ended', () => this.mediaEnded());

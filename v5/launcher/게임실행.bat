@@ -44,7 +44,7 @@ try {
 
 $bytes = [System.IO.File]::ReadAllBytes($File)
 $worker = {
-  param($listener, $bytes)
+  param($listener, $bytes, $Here)
   while ($listener.IsListening) {
     try { $ctx = $listener.GetContext() } catch { break }
     try {
@@ -52,7 +52,23 @@ $worker = {
       $path = $req.Url.AbsolutePath
       $res.Headers.Add('Cache-Control', 'no-store')
       $res.Headers.Add('Referrer-Policy', 'strict-origin-when-cross-origin')
-      if ($path -eq '/__kbrg_alive') {
+      $origin = $req.Headers['Origin']
+      $okOrigin = (-not $origin) -or ($origin -ceq 'https://heeilnam-netizen.github.io') -or ($origin -match '^http://(localhost|127\.0\.0\.1):8765$')
+      if ($origin -and $okOrigin) {
+        $res.Headers.Add('Access-Control-Allow-Origin', $origin)
+        $res.Headers.Add('Vary', 'Origin')
+        $res.Headers.Add('Access-Control-Allow-Private-Network', 'true')
+        $res.Headers.Add('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS')
+        $res.Headers.Add('Access-Control-Allow-Headers', 'Content-Type, X-KBRG')
+      }
+      $needKey = ($path -eq '/__yt_audio') -or ($path -eq '/__yt_analyze') -or ($path -eq '/__yt_library' -and $req.HttpMethod -ne 'GET')
+      if (-not $okOrigin) {
+        $res.StatusCode = 403
+      } elseif ($req.HttpMethod -eq 'OPTIONS') {
+        $res.StatusCode = 204
+      } elseif ($needKey -and $req.Headers['X-KBRG'] -ne '1') {
+        $res.StatusCode = 403
+      } elseif ($path -eq '/__kbrg_alive') {
         $b = [System.Text.Encoding]::ASCII.GetBytes('kbrg5'); $res.ContentType = 'text/plain'
         $res.ContentLength64 = $b.Length; $res.OutputStream.Write($b, 0, $b.Length)
       } elseif ($path -eq '/__yt_audio') {
@@ -110,13 +126,16 @@ $worker = {
         } else {
           $pyScript = @((Join-Path $Here 'analyze_audio.py'), (Join-Path (Split-Path -Parent $Here) 'launcher\analyze_audio.py')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           $pyExe = (Get-Command 'python' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+          if (-not $pyExe -or $pyExe -like '*\WindowsApps\*') {
+            $pyExe = (Get-ChildItem -Path "$env:LOCALAPPDATA\Programs\Python\Python*\python.exe", "C:\Python*\python.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName)
+          }
           if (-not $pyScript -or -not $pyExe) {
             $res.StatusCode = 501
             $b = [System.Text.Encoding]::UTF8.GetBytes('{"error":"no-python"}'); $res.ContentType = 'application/json'
             $res.ContentLength64 = $b.Length; $res.OutputStream.Write($b, 0, $b.Length)
           } else {
             $cacheDir = [System.IO.Path]::GetTempPath()
-            $jsonCache = Join-Path $cacheDir ("kbrg_yt_" + $qs + "_py.json")
+            $jsonCache = Join-Path $cacheDir ("kbrg_yt_" + $qs + "_py_v3.json")
             if (-not (Test-Path -LiteralPath $jsonCache)) {
               $cached = Get-ChildItem -Path (Join-Path $cacheDir ("kbrg_yt_" + $qs + ".*")) -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.m4a','.webm','.mp3','.opus','.ogg' } | Select-Object -First 1
               if (-not $cached) {
@@ -135,15 +154,10 @@ $worker = {
               if ($cached -and $cached.Length -gt 1024) {
                 $p2 = New-Object System.Diagnostics.ProcessStartInfo
                 $p2.FileName = $pyExe
-                $p2.Arguments = "`"$pyScript`" `"$($cached.FullName)`""
+                $p2.Arguments = "`"$pyScript`" `"$($cached.FullName)`" `"$jsonCache`""
                 $p2.UseShellExecute = $false; $p2.CreateNoWindow = $true
-                $p2.RedirectStandardOutput = $true; $p2.RedirectStandardError = $true
                 $proc2 = [System.Diagnostics.Process]::Start($p2)
-                $jsonOut = $proc2.StandardOutput.ReadToEnd()
-                [void]$proc2.WaitForExit(60000)
-                if ($proc2.ExitCode -eq 0 -and $jsonOut.Length -gt 100) {
-                  [System.IO.File]::WriteAllText($jsonCache, $jsonOut, [System.Text.Encoding]::UTF8)
-                }
+                [void]$proc2.WaitForExit(300000)
               }
             }
             if (Test-Path -LiteralPath $jsonCache) {
@@ -158,6 +172,64 @@ $worker = {
             }
           }
         }
+      } elseif ($path -eq '/__yt_library') {
+        $libPath = Join-Path $Here 'yt-library.json'
+        if ($req.HttpMethod -eq 'GET') {
+          if (Test-Path -LiteralPath $libPath) {
+            $lb = [System.IO.File]::ReadAllBytes($libPath)
+            $res.ContentType = 'application/json; charset=utf-8'
+            $res.ContentLength64 = $lb.Length
+            $res.OutputStream.Write($lb, 0, $lb.Length)
+          } else {
+            $lb = [System.Text.Encoding]::UTF8.GetBytes('{"songs":[]}')
+            $res.ContentType = 'application/json; charset=utf-8'
+            $res.ContentLength64 = $lb.Length
+            $res.OutputStream.Write($lb, 0, $lb.Length)
+          }
+        } elseif ($req.HttpMethod -eq 'POST') {
+          $sr = New-Object System.IO.StreamReader($req.InputStream, [System.Text.Encoding]::UTF8)
+          $bodyText = $sr.ReadToEnd()
+          $sr.Close()
+          $entry = $null
+          if ($bodyText.Length -lt 400000) { try { $entry = $bodyText | ConvertFrom-Json } catch { $entry = $null } }
+          if (-not $entry -or "$($entry.videoId)" -notmatch '^[A-Za-z0-9_-]{11}$') { $res.StatusCode = 400; continue }
+          $songs = @()
+          if (Test-Path -LiteralPath $libPath) {
+            try {
+              $cur = [System.IO.File]::ReadAllText($libPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+              if ($cur -and $cur.songs) { $songs = @($cur.songs) }
+            } catch { $songs = @() }
+          }
+          $songs = @($songs | Where-Object { $_.videoId -ne $entry.videoId })
+          $songs = @($entry) + $songs
+          $outObj = [pscustomobject]@{ songs = $songs }
+          $outJson = $outObj | ConvertTo-Json -Depth 8 -Compress
+          [System.IO.File]::WriteAllText($libPath, $outJson, (New-Object System.Text.UTF8Encoding($false)))
+          $okb = [System.Text.Encoding]::UTF8.GetBytes('{"ok":true}')
+          $res.ContentType = 'application/json; charset=utf-8'
+          $res.ContentLength64 = $okb.Length
+          $res.OutputStream.Write($okb, 0, $okb.Length)
+        } elseif ($req.HttpMethod -eq 'DELETE') {
+          $delId = $req.QueryString['id']
+          if ((Test-Path -LiteralPath $libPath) -and $delId -and $delId -match '^[A-Za-z0-9_-]{11}$') {
+            try {
+              $cur = [System.IO.File]::ReadAllText($libPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+              $songs = @($cur.songs | Where-Object { $_.videoId -ne $delId })
+              $outJson = ([pscustomobject]@{ songs = $songs }) | ConvertTo-Json -Depth 8 -Compress
+              [System.IO.File]::WriteAllText($libPath, $outJson, (New-Object System.Text.UTF8Encoding($false)))
+            } catch {}
+          }
+          $okb = [System.Text.Encoding]::UTF8.GetBytes('{"ok":true}')
+          $res.ContentType = 'application/json; charset=utf-8'
+          $res.ContentLength64 = $okb.Length
+          $res.OutputStream.Write($okb, 0, $okb.Length)
+        }
+      } elseif ($path -eq '/yt-library.json' -and ($req.HttpMethod -eq 'GET' -or $req.HttpMethod -eq 'HEAD')) {
+        $libPath = Join-Path $Here 'yt-library.json'
+        $lb = if (Test-Path -LiteralPath $libPath) { [System.IO.File]::ReadAllBytes($libPath) } else { [System.Text.Encoding]::UTF8.GetBytes('{"songs":[]}') }
+        $res.ContentType = 'application/json; charset=utf-8'
+        $res.ContentLength64 = $lb.Length
+        if ($req.HttpMethod -eq 'GET') { $res.OutputStream.Write($lb, 0, $lb.Length) }
       } elseif (($path -eq '/' -or $path -eq '/index.html' -or $path -eq '/game.html') -and ($req.HttpMethod -eq 'GET' -or $req.HttpMethod -eq 'HEAD')) {
         $res.ContentType = 'text/html; charset=utf-8'
         $res.ContentLength64 = $bytes.Length
@@ -167,6 +239,15 @@ $worker = {
         $b = [System.Text.Encoding]::UTF8.GetBytes('not found'); $res.ContentLength64 = $b.Length; $res.OutputStream.Write($b, 0, $b.Length)
       }
     } catch {
+      try {
+        $errMsg = $_.Exception.Message
+        Write-Host "[요청 오류] $errMsg" -ForegroundColor Yellow
+        $res.StatusCode = 500
+        $res.ContentType = 'application/json; charset=utf-8'
+        $eb = [System.Text.Encoding]::UTF8.GetBytes(('{"error":"' + ($errMsg -replace '"','\"') + '"}'))
+        $res.ContentLength64 = $eb.Length
+        $res.OutputStream.Write($eb, 0, $eb.Length)
+      } catch {}
     } finally {
       try { $ctx.Response.Close() } catch {}
     }
@@ -177,7 +258,7 @@ $pool.Open()
 $jobs = @()
 for ($i = 0; $i -lt 4; $i++) {
   $ps = [PowerShell]::Create(); $ps.RunspacePool = $pool
-  [void]$ps.AddScript($worker).AddArgument($listener).AddArgument($bytes)
+  [void]$ps.AddScript($worker).AddArgument($listener).AddArgument($bytes).AddArgument($Here)
   $jobs += [PSCustomObject]@{ PS = $ps; Handle = $ps.BeginInvoke() }
 }
 
