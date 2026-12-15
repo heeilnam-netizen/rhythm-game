@@ -3,6 +3,8 @@ import { h } from '../core/dom.js';
 import { go, toast } from '../core/router.js';
 import { profile, getSettings, saveSettings, seg, stepper, toggle, page, setPref } from './common.js';
 import * as YtLib from '../engine/ytlibrary.js';
+import { chartStyle, HARD_STYLES } from '../engine/chartconfig.js';
+import { buildCustomChart } from '../engine/chart.js';
 import { icon } from './icons.js';
 
 function row(ico, title, desc, ctrl, cls = '') {
@@ -43,10 +45,52 @@ export const settingsScreen = {
         });
         const outBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, '로그아웃');
         outBtn.addEventListener('click', () => { YtLib.logoutGh(); toast('GitHub 로그아웃했어요.'); renderGhGroup(); });
+        // 어려움 방식 고르기(모두에게 적용) + 곡별 미리보기 표
+        const styleBox = h('div');
+        const preview = h('div', { class: 'ui-hint', style: 'margin-top:8px;overflow-x:auto' });
+        const songSel = h('select', { class: 'ui-input', style: 'max-width:100%;margin-top:6px', 'aria-label': '미리볼 곡' });
+        let libSongs = [];
+        const renderPreview = () => {
+          const it = libSongs.find((x) => x.videoId === songSel.value);
+          const env = it && YtLib.unpackYtSongEnv(it);
+          if (!env) { preview.replaceChildren('분석해 둔 유튜브 곡이 없어서 미리볼 수 없어요.'); return; }
+          const keys = s.keys || 7; const cell = (st, d) => {
+            const ch = buildCustomChart({ bpm: it.bpm, firstBeat: it.firstBeat, lengthSec: it.lengthSec, difficulty: d, keys, env, seed: 7, hardStyle: st });
+            const ns = ch.notes; const dur = ns.length > 1 ? ns.at(-1).time - ns[0].time : 1;
+            return `${ns.length}개 · 초당 ${(ns.length / Math.max(1, dur)).toFixed(1)}`;
+          };
+          const th = (x) => h('th', { style: 'text-align:left;padding:2px 8px 2px 0' }, x); const td = (x) => h('td', { style: 'padding:2px 8px 2px 0' }, x);
+          preview.replaceChildren(h('table', null,
+            h('tr', null, th(''), th('쉬움'), th('보통'), th('어려움')),
+            ...[1, 2, 3].map((st) => h('tr', null, th(`${st}번 ${HARD_STYLES[st].name}`), td(cell(st, 'easy')), td(cell(st, 'normal')), td(cell(st, 'hard'))))),
+            h('p', { style: 'margin:4px 0 0' }, `${keys}건반 기준. 쉬움·보통은 방식과 상관없이 같아요. 같은 곡은 언제나 같은 건반으로 만들어져요.`));
+        };
+        songSel.addEventListener('change', renderPreview);
+        YtLib.loadYtLibrary().then((list) => {
+          libSongs = (list || []).filter((x) => x.packedEnv);
+          songSel.replaceChildren(...libSongs.map((x) => h('option', { value: x.videoId }, x.title)));
+          renderPreview();
+          renderStyle();
+        }).catch(() => {});
+        const renderStyle = () => {
+          const cur = chartStyle();
+          styleBox.replaceChildren(
+            h('h3', { class: 'ui-label-sm', style: 'margin:12px 0 6px' }, `어려움 난이도 방식 (지금: ${cur}번 · 모든 사람에게 적용)`),
+            seg({ label: '어려움 방식', value: cur, options: [1, 2, 3].map((n) => ({ value: n, label: `${n} ${HARD_STYLES[n].name}` })), onChange: async (v) => {
+              try { await YtLib.setSharedHardStyle(+v); toast(`어려움을 ${v}번(${HARD_STYLES[v].name})으로 바꿨어요. 다른 기기는 몇 분 뒤 적용돼요.`, { kind: 'good' }); }
+              catch (e) { toast(e?.message || '바꾸지 못했어요.', { kind: 'warn' }); }
+              renderStyle();
+            } }),
+            h('p', { class: 'ui-hint', style: 'margin:6px 0 0' }, [1, 2, 3].map((n) => `${n}번: ${HARD_STYLES[n].desc}`).join(' ')),
+            h('label', { class: 'ui-label-sm', style: 'display:block;margin-top:10px' }, '곡별 미리보기 (노트 수)'), songSel, preview);
+        };
+        renderStyle();
         ghGroup.replaceChildren(
           h('h2', { class: 'ui-set-h' }, '관리자 (악보 올리기)'),
-          row('online', `@${auth.user} 관리자로 로그인됨`, (days != null ? (days <= 14 ? `⚠ 열쇠(토큰)가 ${Math.max(0, days)}일 뒤 끝나요. 새로 만들어 다시 로그인해 주세요. · ` : `열쇠 남은 기간 ${days}일 · `) : '') + '악보 목록(PC 실행기에서는 게임 파일도)을 올려요.', h('div', { class: 'ui-btn-row', style: 'margin:0' }, syncBtn, outBtn)),
-          row('music', '자동 업로드', '유튜브 곡을 분석하거나 지울 때마다 바로 GitHub에 반영해요.', toggle({ label: '자동 업로드', checked: auth.autoUpload !== false, onChange: (v) => YtLib.setGhAuth({ autoUpload: v }) }))
+          row('online', `@${auth.user} 관리자로 로그인됨`, (days != null ? (days <= 14 ? `⚠ 열쇠(토큰)가 ${Math.max(0, days)}일 뒤 끝나요. 새로 만들어 다시 로그인해 주세요. · ` : `열쇠 남은 기간 ${days}일 · `) : '') + '악보 목록(PC 실행기에서는 게임 파일도)을 올려요.', null),
+          h('div', { class: 'ui-btn-row', style: 'margin:4px 0 8px' }, syncBtn, outBtn),
+          row('music', '자동 업로드', '유튜브 곡을 분석하거나 지울 때마다 바로 GitHub에 반영해요.', toggle({ label: '자동 업로드', checked: auth.autoUpload !== false, onChange: (v) => YtLib.setGhAuth({ autoUpload: v }) })),
+          styleBox
         );
       } else {
         const repoInp = h('input', { class: 'ui-input', id: 'ghRepo', type: 'text', value: auth.repo, placeholder: 'owner/repo', autocomplete: 'off' });
@@ -103,6 +147,7 @@ export const settingsScreen = {
         row('keys', '건반 수', '휴대폰은 5개가 쉬워요.', seg({ label: '건반 수', value: s.keys, options: [{ value: 5, label: '5개' }, { value: 7, label: '7개' }], onChange: (v) => { setPref('keysChosen', true); saveSettings({ keys: v }); } })),
         row('speed', '노트 속도', '빠를수록 노트 사이가 넓어져요.', stepper({ label: '노트 속도', value: s.speed, min: 1, max: 4, step: 0.5, format: (v) => v.toFixed(1) + '배', onChange: (v) => saveSettings({ speed: v }) })),
         row('music', '멜로디 분석 방식', 'A(브라우저)는 모든 기기, B(Python 정밀)는 PC 실행기 전용이에요.', seg({ label: '멜로디 분석 방식', value: s.analysisMode || 'browser', options: [{ value: 'browser', label: 'A (브라우저)' }, { value: 'python', label: 'B (Python 정밀)' }], onChange: (v) => saveSettings({ analysisMode: v }) })),
+        row('music', '어려움 난이도 방식', `${chartStyle()}번 ${HARD_STYLES[chartStyle()].name} · 관리자가 정해요`, h('span')),
         row('sparkle', '화려한 효과', '느린 기기에서는 꺼 주세요.', toggle({ label: '화려한 효과', checked: s.effects !== false, onChange: (v) => saveSettings({ effects: v }) }))),
       h('section', { class: 'card ui-set-group' },
         h('h2', { class: 'ui-set-h' }, '소리'),

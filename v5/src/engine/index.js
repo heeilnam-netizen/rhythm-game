@@ -6,6 +6,8 @@ export { startGame } from './game.js';
 export { analyzeFile, measureTabAudio, TapTempo } from './analyze.js';
 export { parseYouTubeId, getVideoInfo, loadYouTubeApi } from './youtube.js';
 
+import { refreshChartConfig } from './chartconfig.js';
 export function installEngine() {
+  refreshChartConfig().catch(() => {});
   registerScreen('calibrate', calibrateScreen);
 }

@@ -5,6 +5,7 @@
 //  3) 정적 파일 (./yt-library.json) — GitHub Pages 배포 시 읽기 전용 공유 목록
 import { packEnv, unpackEnv } from './analyze.js';
 import { storage } from '../core/storage.js';
+import { applyChartConfig, setLocalChartConfig } from './chartconfig.js';
 
 const DB_NAME = 'sb5-yt-library';
 const STORE = 'songs';
@@ -129,6 +130,8 @@ export async function loadYtLibrary() {
   const localSongs = Array.isArray(localData) ? localData : (localData?.songs || []);
   const staticSongs = Array.isArray(staticData) ? staticData : (staticData?.songs || []);
   const ghSongs = ghData?.songs || [];
+  if (ghData?.config) applyChartConfig(ghData.config);
+  if (staticData?.config) applyChartConfig(staticData.config);
   return mergeLists(staticSongs, ghSongs, idbList, localSongs);
 }
 
@@ -305,7 +308,23 @@ export async function fetchGhLibrary(auth = getGhAuth()) {
   const f = await getGhFile(auth, 'yt-library.json');
   let parsed = {};
   try { if (f.text) parsed = JSON.parse(f.text); } catch {}
-  return { sha: f.sha, songs: Array.isArray(parsed.songs) ? parsed.songs : [] };
+  return { sha: f.sha, songs: Array.isArray(parsed.songs) ? parsed.songs : [], config: parsed.config || null };
+}
+
+function newerConfig(a, b) {
+  const ok = (c) => c && [1, 2, 3].includes(+c.hardStyle);
+  if (!ok(a)) return ok(b) ? { hardStyle: +b.hardStyle, updatedAt: +b.updatedAt || 0 } : null;
+  if (!ok(b)) return { hardStyle: +a.hardStyle, updatedAt: +a.updatedAt || 0 };
+  const x = (+b.updatedAt || 0) > (+a.updatedAt || 0) ? b : a;
+  return { hardStyle: +x.hardStyle, updatedAt: +x.updatedAt || 0 };
+}
+
+/** 관리자: 어려움 방식 바꾸기 → 이 기기 바로 적용 + GitHub 에 올려 모두에게 */
+export async function setSharedHardStyle(n) {
+  if (!isAdmin()) throw new Error('관리자 로그인이 필요해요.');
+  setLocalChartConfig({ hardStyle: n });
+  const res = await pushGhLibrary(null, `어려움 방식 ${n}번으로 변경`);
+  return res;
 }
 
 export async function pushGhLibrary(songsList = null, message = 'Update yt-library.json', replace = false) {
@@ -314,7 +333,8 @@ export async function pushGhLibrary(songsList = null, message = 'Update yt-libra
   const remote = await fetchGhLibrary(auth);
   const localSongs = songsList || await loadYtLibrary();
   const finalSongs = replace ? mergeLists(localSongs) : mergeLists(remote.songs, localSongs);
-  await putGhFile(auth, 'yt-library.json', JSON.stringify({ songs: finalSongs }), message, remote.sha);
+  const config = newerConfig(remote.config, storage.get('chart-config', null));
+  await putGhFile(auth, 'yt-library.json', JSON.stringify(config ? { config, songs: finalSongs } : { songs: finalSongs }), message, remote.sha);
   staticCache = { songs: finalSongs };
   return { ok: true, count: finalSongs.length };
 }

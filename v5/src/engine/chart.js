@@ -108,7 +108,7 @@ const SIMUL = { easy: 1, normal: 2, hard: 3 };
  * 내 노래 채보: (BPM, 첫 박) 격자에 맞추고, 온셋 강도(env)가 있으면 강한 자리부터 고른다.
  * env: {data: Float32Array(0~), rate: 초당 프레임, t0: data[0]의 시각}  — 없으면(유튜브) 박자 패턴만으로.
  */
-export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = 'normal', keys = 7, env = null, seed = 1, precomputedNotes = null }) {
+export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = 'normal', keys = 7, env = null, seed = 1, precomputedNotes = null, hardStyle = 1 }) {
   bpm = Math.max(40, Math.min(260, +bpm || 120));
   if (Array.isArray(precomputedNotes) && precomputedNotes.length) {
     return finalizeChart({ bpm, firstBeat, keys, difficulty, notes: precomputedNotes, lengthSec });
@@ -132,7 +132,7 @@ export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = '
   }
   // 악기별 분리 정보가 있으면(새 분석) 실제 드럼·보컬 타격으로 채보
   if (env && env.kick && env.snare && env.pitch) {
-    return buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rng, musicSpans, startT, endT, unit, beatScale });
+    return buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rng, musicSpans, startT, endT, unit, beatScale, hardStyle });
   }
   let nps = DENSITY[difficulty] * Math.min(1.35, Math.max(0.8, Math.sqrt(bpm * beatScale / 120)));
   if (keys === 5) nps *= 0.85;
@@ -400,10 +400,9 @@ function patternStrength(slots, grid, rng) {
   }
 }
 
-// ───────── 악기별 채보 (정박 전용 + 두 손 규칙 + 반복 구간 같은 건반)
+// ───────── 악기별 채보 (정박 위주 + 반복 구간 같은 건반)
 // 1) 모든 난이도: 노트는 '박'(4분음표 자리)에만. 난이도 차이 = 한 마디 노트 수·동시치기·롱노트
-// 2) 두 손(휴대폰 두 엄지): 레인을 왼쪽/가운데/오른쪽으로 나눠, 동시에 누르는 2개는 반드시 양쪽 손에 하나씩,
-//    롱노트를 누르는 동안 다른 노트는 반대쪽 손에만, 한 번에 3개 이상은 없음
+// 2) 어려움은 관리자가 고른 방식(hardStyle): 1 반박(8분) 허용, 2 동시치기 많이, 3 둘 다
 // 3) 같은 노래 구간(후렴 등)이 다시 나오면 4마디를 통째로(없으면 1마디 단위로) 앞의 건반 그대로 복사
 // 4) 같은 데이터면 언제나 같은 채보 (난수도 고정 씨앗)
 const STREAM_CFG = {
@@ -411,6 +410,12 @@ const STREAM_CFG = {
   easy: { perBar: 2, chord: 9, hat: false, longMinBeats: 1.0, longP: 0.6, vocalW: 1.3, minGapBeats: 2 },
   normal: { perBar: 3, chord: 1.15, hat: false, longMinBeats: 1.0, longP: 0.45, vocalW: 1.25, minGapBeats: 1 },
   hard: { perBar: 4, chord: 0.95, hat: true, longMinBeats: 1.0, longP: 0.4, vocalW: 1.2, minGapBeats: 1 },
+};
+// 어려움 방식별 덧붙임: halves = 한 마디에 넣을 수 있는 반박 노트 수, chord/chordMax = 동시치기 기준·최대 개수
+const HARD_STYLE = {
+  1: { halves: 2, chord: 0.95, chordMax: 2 },
+  2: { halves: 0, chord: 0.8, chordMax: 3 },
+  3: { halves: 2, chord: 0.85, chordMax: 3 },
 };
 const STREAM_THR = { kick: 0.36, snare: 0.36, hat: 0.5, vocal: 0.32 };
 export function roleLanes(keys) {
@@ -421,29 +426,19 @@ export function roleLanes(keys) {
 /** 레인이 어느 손 쪽인지: 'L' 왼쪽, 'R' 오른쪽, 'C' 가운데(아무 손) */
 export function laneSide(lane, keys) { const c = (keys - 1) / 2; return lane < c ? 'L' : lane > c ? 'R' : 'C'; }
 
-// 두 손으로 칠 수 있는지 검사하면서 레인을 고르는 도우미
+// 레인 고르기 도우미: 같은 레인 너무 빨리 연타 금지 + 동시에 누르는 개수 제한(롱노트 누르는 중 포함)
 class HandPlacer {
-  constructor(keys, minJackSec) { this.keys = keys; this.minJack = minJackSec; this.freeAt = new Array(keys).fill(-1e9); this.holds = []; this.now = []; this.nowT = -1; }
+  constructor(keys, minJackSec, maxSimul) { this.keys = keys; this.minJack = minJackSec; this.maxSimul = maxSimul; this.freeAt = new Array(keys).fill(-1e9); this.holds = []; this.now = []; this.nowT = -1; }
   _at(t) { if (Math.abs(t - this.nowT) > 1e-6) { this.nowT = t; this.now = []; } return this.now; }
-  ok(lane, t, endT) {
+  ok(lane, t) {
     if (lane < 0 || lane >= this.keys || this.freeAt[lane] > t + 1e-6) return false;
     const act = [...this._at(t), ...this.holds.filter((h) => h.s < t - 1e-6 && h.e > t - 1e-3)];
     if (act.some((a) => a.lane === lane)) return false;
-    if (act.length >= 2) return false;
-    const sd = laneSide(lane, this.keys);
-    if (act.length === 1) {
-      const o = laneSide(act[0].lane, this.keys);
-      if (sd === o) return false; // 같은 손에 두 개(가운데끼리 포함)
-      if (endT > t && act[0].e > t + 1e-6) return false; // 롱노트 두 개 동시 유지는 안 함
-    }
-    // 롱노트: 가운데 레인은 손이 정해지지 않아 롱노트 금지(휴대폰에서 반대쪽 손을 막지 않게)
-    if (endT > t && sd === 'C') return false;
-    // 롱노트가 끝나기 전, 그 손(쪽)에 다른 노트가 오는지는 놓을 때마다 위 검사로 막힘
-    return true;
+    return act.length < this.maxSimul;
   }
-  pick(t, endT, want, side = null) {
+  pick(t, want, avoid = []) {
     const order = [want]; for (let k = 1; k < this.keys; k++) order.push(want + k, want - k);
-    for (const l of order) { if (side && laneSide(l, this.keys) !== side && !(side === 'notL' && laneSide(l, this.keys) !== 'L') && !(side === 'notR' && laneSide(l, this.keys) !== 'R')) { if (side !== 'notL' && side !== 'notR') continue; if (side === 'notL' && laneSide(l, this.keys) === 'L') continue; if (side === 'notR' && laneSide(l, this.keys) === 'R') continue; } if (this.ok(l, t, endT)) return l; }
+    for (const l of order) { if (avoid.includes(l)) continue; if (this.ok(l, t)) return l; }
     return -1;
   }
   commit(lane, t, endT, unit) {
@@ -454,8 +449,10 @@ class HandPlacer {
   }
 }
 
-function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rng, musicSpans, startT, endT, unit, beatScale }) {
-  const cfg = STREAM_CFG[difficulty] || STREAM_CFG.normal;
+function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rng, musicSpans, startT, endT, unit, beatScale, hardStyle = 1 }) {
+  const cfg = { ...(STREAM_CFG[difficulty] || STREAM_CFG.normal), halves: 0, chordMax: difficulty === 'easy' ? 1 : 2 };
+  if (difficulty === 'hard') Object.assign(cfg, HARD_STYLE[hardStyle] || HARD_STYLE[1]);
+  if (cfg.halves) cfg.minGapBeats = 0.5;
   const spb = 60 / bpm; const step = unit / 4; const R = env.rate; const t0 = env.t0 || 0;
   const idx = (t) => Math.round((t - t0) * R);
   const peak = (arr, t, w) => { const a = Math.max(0, idx(t - w)); const b = Math.min(arr.length - 1, idx(t + w)); let m = 0; for (let i = a; i <= b; i++) if (arr[i] > m) m = arr[i]; return m; };
@@ -508,6 +505,19 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rn
     beats.push(b);
   }
   const byBi = new Map(beats.map((b) => [b.bi, b]));
+  // 반박(8분) 자리: 실제 소리가 꽤 셀 때만 후보 (어려움 1·3 방식)
+  const halves = new Map();
+  if (cfg.halves) for (let bi = bk0; bi <= bk1; bi++) {
+    const x = sub.get(bi * 4 + 2); if (!x || !x.inM) continue;
+    const near = [sub.get(bi * 4 + 1), x, sub.get(bi * 4 + 3)].filter(Boolean);
+    const hb = { bi: bi + 0.5, t: x.t, inM: true, pitch: x.pitch || pitchMed(x.t, x.t + unit * 0.3), ev: [] };
+    for (const ty of types) {
+      const v = Math.max(x[ty], ...near.map((y) => y[ty] * 0.7));
+      if (v < STREAM_THR[ty] * 1.8) continue;
+      hb.ev.push({ type: ty, str: v, score: v * weight[ty] + rng() * 0.01 });
+    }
+    if (hb.ev.length) { hb.ev.sort((p, q) => q.score - p.score); halves.set(bi + 0.5, hb); }
+  }
 
   // 2) 구간 닮음 비교: n박짜리 두 구간. 드럼·보컬 모양 코사인 + 박마다 대표음의 '음이름' 차이(옥타브 오검출 무시)
   const segOf = (start, n) => { const arr = []; for (let i = 0; i < n; i++) { const b = byBi.get(start + i); if (!b || !b.inM) return null; arr.push(b); } return arr; };
@@ -533,7 +543,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rn
 
   // 3) 채보: 4마디 구간씩. 앞의 닮은 구간이 있으면 통째 복사, 아니면 마디별(닮은 마디 복사 또는 새로 만들기)
   const lanes = roleLanes(keys);
-  const placer = new HandPlacer(keys, Math.max(MINJACK[difficulty] * 0.8, unit * 0.45));
+  const placer = new HandPlacer(keys, Math.max(MINJACK[difficulty] * 0.75, unit * (cfg.halves ? 0.45 : 0.45)), cfg.chordMax);
   const vocalHist = []; let prevVocal = null; let lastDrumLane = -1; let sameDrumRun = 0;
   const notes = [];
   const vocalLane = (t, pitch) => {
@@ -552,7 +562,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rn
   const place = (bi, lane, len, src) => {
     const t = firstBeat + bi * unit; const endTime = len ? t + len * unit : 0;
     if (!inMusic(musicSpans, t) || t > endT || (endTime && endTime > endT)) return false;
-    if (!placer.ok(lane, t, endTime)) return false;
+    if (!placer.ok(lane, t)) return false;
     placer.commit(lane, t, endTime, unit);
     notes.push({ beat: bi * beatScale, lane, len: len * beatScale, src });
     return true;
@@ -568,37 +578,38 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rn
       if (chosen.some((c) => Math.abs(c.bi - b.bi) < cfg.minGapBeats) || b.bi - lastBi < cfg.minGapBeats || b.bi <= holdEndBi) continue;
       chosen.push(b);
     }
+    if (cfg.halves) {
+      const hc = []; for (let i = 0; i < 4; i++) { const h = halves.get(bs + i + 0.5); if (h) hc.push(h); }
+      hc.sort((p, q) => q.ev[0].score - p.ev[0].score);
+      let n = 0; for (const h of hc) { if (n >= cfg.halves) break; if (h.bi <= holdEndBi) continue; chosen.push(h); n++; }
+    }
     chosen.sort((p, q) => p.bi - q.bi);
     for (const b of chosen) {
       if (b.bi <= holdEndBi && difficulty === 'easy') continue;
       const evs = [b.ev[0]];
-      const e2 = b.ev.find((e, i) => i > 0 && e.type !== b.ev[0].type);
-      if (e2 && e2.str >= cfg.chord && b.ev[0].str >= cfg.chord) evs.push(e2);
-      let placedSide = null;
+      for (const e of b.ev.slice(1)) { if (evs.length >= cfg.chordMax) break; if (e.type !== evs[0].type && e.str >= cfg.chord && b.ev[0].str >= cfg.chord) evs.push(e); }
+      const used = [];
       for (const e of evs) {
         let want; let len = 0;
         if (e.type === 'vocal') {
           want = vocalLane(b.t, b.pitch || 7.5);
           const sb = sustainBeats(b.t, b.pitch);
-          if (evs.length === 1 && sb >= cfg.longMinBeats && rng() < cfg.longP) len = Math.min(2, Math.floor(sb));
+          if (evs.length === 1 && Number.isInteger(b.bi) && sb >= cfg.longMinBeats && rng() < cfg.longP) len = Math.min(2, Math.floor(sb));
           if (len && b.bi + len > limitBi) len = 0; // 롱노트는 구간 밖으로 넘기지 않음(복사해도 안전하게)
         } else {
           want = lanes[e.type];
           if (want === lastDrumLane && sameDrumRun >= 2) want = e.type === 'kick' ? want + 1 : want - 1;
         }
-        // 동시치기 두 번째는 반대쪽 손으로
-        let lane = -1;
-        if (placedSide) {
-          const opp = placedSide === 'L' ? 'notL' : placedSide === 'R' ? 'notR' : null;
-          lane = placer.pick(b.t, len ? b.t + len * unit : 0, want, opp);
-        } else lane = placer.pick(b.t, len ? b.t + len * unit : 0, want);
-        if (lane < 0 && len) { len = 0; lane = placer.pick(b.t, 0, want, placedSide ? (placedSide === 'L' ? 'notL' : placedSide === 'R' ? 'notR' : null) : null); }
+        if (used.length) { // 동시치기: 이미 고른 레인과 너무 붙지 않게
+          if (used.some((u) => Math.abs(u - want) < 2)) want = used[0] < keys / 2 ? Math.min(keys - 1, used[0] + 2 + used.length) : Math.max(0, used[0] - 2 - used.length);
+        }
+        const lane = placer.pick(b.t, want, used);
         if (lane < 0) continue;
         if (!place(b.bi, lane, len, e.type)) continue;
         if (e.type === 'vocal') { vocalHist.push([b.t, b.pitch]); prevVocal = { pitch: b.pitch, lane }; sameDrumRun = 0; lastDrumLane = -1; }
         else { sameDrumRun = lane === lastDrumLane ? sameDrumRun + 1 : 1; lastDrumLane = lane; }
         out.push({ r: b.bi - bs, lane, len, src: e.type });
-        placedSide = laneSide(lane, keys);
+        used.push(lane);
         lastBi = b.bi; if (len) holdEndBi = b.bi + len;
       }
     }
@@ -609,10 +620,11 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rn
   const _place = place;
   const placeRec = (bi, lane, len, src) => { const ok = _place(bi, lane, len, src); if (ok) { if (!placedAt.has(bi)) placedAt.set(bi, []); placedAt.get(bi).push({ lane, len, src: src.replace('*', '') }); } return ok; };
   const copyRange = (from, to, n) => {
-    for (let i = 0; i < n; i++) for (const x of placedAt.get(from + i) || []) {
+    const ks = [...placedAt.keys()].filter((k) => k >= from - 1e-9 && k < from + n - 1e-9).sort((a, b) => a - b);
+    for (const k of ks) { const i = k - from; for (const x of placedAt.get(k)) {
       if (x.len && i + x.len > n) continue;
       if (placeRec(to + i, x.lane, x.len, x.src + '*')) { lastBi = to + i; if (x.len) holdEndBi = to + i + x.len; }
-    }
+    } }
   };
   const findSrc = (s0, n, cosMin, pcMax) => {
     const B = segOf(s0, n); if (!B) return -1;

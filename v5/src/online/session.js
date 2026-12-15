@@ -36,6 +36,7 @@ function cleanSong(s) {
     if (es && typeof es === 'object' && typeof es.b === 'string' && es.b.length <= 200000) {
       out.envSummary = { r: num(es.r, 5, 100, 20), t0: num(es.t0, -5, 5, 0), b: es.b, ...(es.v === 2 ? { v: 2 } : {}) };
     }
+    if ([1, 2, 3].includes(+s.hardStyle)) out.hardStyle = +s.hardStyle;
     return out;
   }
   return null;

@@ -1,5 +1,6 @@
 // [소유: 온라인 팀] 온라인 화면: online(입장) · lobby(대기실) · battle(대결) · battle-result(결과)
 import { registerScreen, go, toast, modal, confirmDialog, current } from '../core/router.js';
+import { chartStyle } from '../engine/chartconfig.js';
 import { h } from '../core/dom.js';
 import { Profiles, DEFAULT_SETTINGS } from '../data/profiles.js';
 import { grantRewards } from '../data/rewards.js';
@@ -291,7 +292,7 @@ function mountLobby(el) {
       try { info = await Promise.race([getVideoInfo(id), new Promise((r) => setTimeout(() => r(info), 4000))]) || info; } catch {}
       btn.disabled = false;
       const envSummary = cached?.env ? packEnv(cached.env) : null;
-      N.setSong({ type: 'youtube', videoId: id, title: info.title || '유튜브 곡', bpm: b, firstBeat: cached?.firstBeat || 0, lengthSec: cached?.lengthSec || info.lengthSec || 0, envSummary }, st.difficulty);
+      N.setSong({ type: 'youtube', videoId: id, title: info.title || '유튜브 곡', bpm: b, firstBeat: cached?.firstBeat || 0, lengthSec: cached?.lengthSec || info.lengthSec || 0, envSummary, hardStyle: chartStyle() }, st.difficulty);
     };
     const hasMel = !!(cur?.envSummary || (cur && cachedYouTubeAnalysis(cur.videoId)?.env));
     return h('div', { class: 'on-yt' },
@@ -469,7 +470,7 @@ function mountBattle(el) {
 
   const settings = { ...(DEFAULT_SETTINGS || {}), ...(prof?.settings || {}) };
   const opts = {
-    song: st.song.type === 'original' ? { type: 'original', id: st.song.id } : { type: 'youtube', videoId: st.song.videoId, title: st.song.title, bpm: st.song.bpm, firstBeat: st.song.firstBeat || 0, lengthSec: st.song.lengthSec || 0, env: st.song.envSummary ? unpackEnv(st.song.envSummary) : null },
+    song: st.song.type === 'original' ? { type: 'original', id: st.song.id } : { type: 'youtube', videoId: st.song.videoId, title: st.song.title, bpm: st.song.bpm, firstBeat: st.song.firstBeat || 0, lengthSec: st.song.lengthSec || 0, env: st.song.envSummary ? unpackEnv(st.song.envSummary) : null, hardStyle: st.song.hardStyle },
     difficulty: st.difficulty, settings,
     avatar: me ? { character: me.character, equip: me.equip, adjust: me.adjust } : null,
     playId: 'duel:' + S.code + ':' + round + ':' + S.clientId,
