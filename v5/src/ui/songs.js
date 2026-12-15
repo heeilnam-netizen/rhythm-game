@@ -3,7 +3,9 @@ import { h } from '../core/dom.js';
 import { go, modal } from '../core/router.js';
 import * as Songs from '../engine/songs.js';
 import * as YtLib from '../engine/ytlibrary.js';
-import { profile, getSettings, saveSettings, pref, setPref, seg, stepper, DIFFS, diffLabel, fmtClock, findRecord, isTouch, page } from './common.js';
+import * as Scores from '../online/scores.js';
+import { chartStyle } from '../engine/chartconfig.js';
+import { profile, getSettings, saveSettings, pref, setPref, seg, stepper, DIFFS, diffLabel, fmtClock, fmtNum, findRecord, isTouch, page } from './common.js';
 import { icon } from './icons.js';
 
 export const SONG_ART = [
@@ -50,6 +52,15 @@ export const songsScreen = {
     const opts = playOptions({ onChange: () => renderList() });
     let ytSongs = [];
     YtLib.loadYtLibrary().then((rows) => { ytSongs = rows || []; renderList(); }).catch(() => {});
+    let tops = new Map();
+    Scores.loadTops().then((t) => { tops = t.tops; if (list.isConnected) renderList(); }).catch(() => {});
+    // 이 곡의 지금 난이도·건반 수 점수판 1위
+    const topLine = (songKey) => {
+      const diff = opts.getDifficulty(); const k = getSettings().keys;
+      const b = Scores.boardKey({ songKey: `${songKey}:${diff}:${k}k`, hardStyle: chartStyle() });
+      const e = b && tops.get(b);
+      return e ? h('span', { class: 'ui-song-top' }, '🏆 ', e.name, ' ', fmtNum(e.score)) : null;
+    };
 
     function renderList() {
       const diff = opts.getDifficulty();
@@ -64,6 +75,7 @@ export const songsScreen = {
           h('span', { class: 'ui-song-info' },
             h('span', { class: 'ui-song-title' }, song.title),
             h('span', { class: 'ui-song-artist' }, song.artist || ''),
+            topLine(`original:${song.id}`),
             h('span', { class: 'ui-song-chips' },
               h('span', { class: 'ui-chip' }, '빠르기 ' + song.bpm),
               song.lengthSec ? h('span', { class: 'ui-chip' }, icon('clock'), fmtClock(song.lengthSec)) : null)),
@@ -77,6 +89,7 @@ export const songsScreen = {
           h('span', { class: 'ui-song-info' },
             h('span', { class: 'ui-song-title' }, yt.title),
             h('span', { class: 'ui-song-artist' }, yt.packedEnv ? '유튜브 · 악보 저장됨' : '유튜브'),
+            topLine(`youtube:${yt.videoId}`),
             h('span', { class: 'ui-song-chips' },
               h('span', { class: 'ui-chip' }, '빠르기 ' + Math.round(yt.bpm)),
               yt.lengthSec ? h('span', { class: 'ui-chip' }, icon('clock'), fmtClock(yt.lengthSec)) : null)),

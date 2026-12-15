@@ -421,3 +421,14 @@ body.shell-off #shellHeader,body.shell-off #shellTabs{display:none}
 
 /* 플레이 화면 루트(엔진이 안을 채움) */
 .ui-play-root{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
+/* 점수판 */
+.ui-res-lb{grid-column:1/-1}
+.ui-lb{list-style:none;margin:6px 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.ui-lb-row{display:grid;grid-template-columns:2em minmax(0,1fr) auto auto auto;align-items:center;gap:8px;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.05)}
+.ui-lb-row.is-me{background:rgba(255,95,200,.22);outline:1px solid rgba(255,140,220,.6)}
+.ui-lb-pos{font-weight:800;text-align:center;opacity:.85}
+.ui-lb-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ui-lb-score{font-variant-numeric:tabular-nums}
+.ui-lb-gap{text-align:center;opacity:.6}
+.ui-lb-sum{font-weight:700;margin:4px 0}
+.ui-song-top{font-size:.78em;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

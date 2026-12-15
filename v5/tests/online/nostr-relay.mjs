@@ -1,9 +1,10 @@
-// 시험용 최소 Nostr relay (NIP-01 일부: REQ/EVENT/CLOSE, 저장 없음 = ephemeral 전달 전용)
+// 시험용 최소 Nostr relay (NIP-01 일부: REQ/EVENT/CLOSE). 20000번대는 전달만, 30000번대(교체형)는 저장해서 REQ 때 돌려줌
 // 외부 패키지 없이 WebSocket을 직접 구현한다. 사용: node tests/online/nostr-relay.mjs [port=9213]
 import http from 'node:http';
 import crypto from 'node:crypto';
 const port = +process.argv[2] || 9213;
 const clients = new Set();
+const stored = new Map(); // pubkey|kind|d → event
 let stats = { events: 0, reqs: 0, conns: 0 };
 function frame(str) {
   const p = Buffer.from(str); let head;
@@ -21,10 +22,15 @@ function matches(f, ev) {
 function onMsg(c, txt) {
   let m; try { m = JSON.parse(txt); } catch { return; }
   if (!Array.isArray(m)) return;
-  if (m[0] === 'REQ') { stats.reqs++; c.subs.set(m[1], m.slice(2)); c.send(JSON.stringify(['EOSE', m[1]])); }
+  if (m[0] === 'REQ') {
+    stats.reqs++; const fs = m.slice(2); c.subs.set(m[1], fs);
+    for (const ev of stored.values()) if (fs.some((f) => matches(f, ev))) c.send(JSON.stringify(['EVENT', m[1], ev]));
+    c.send(JSON.stringify(['EOSE', m[1]]));
+  }
   else if (m[0] === 'CLOSE') c.subs.delete(m[1]);
   else if (m[0] === 'EVENT') {
     const ev = m[1]; stats.events++;
+    if (ev.kind >= 30000 && ev.kind < 40000) { const d = (ev.tags.find((t) => t[0] === 'd') || [])[1] || ''; const k = ev.pubkey + '|' + ev.kind + '|' + d; const o = stored.get(k); if (!o || o.created_at <= ev.created_at) stored.set(k, ev); }
     c.send(JSON.stringify(['OK', ev.id, true, '']));
     for (const o of clients) for (const [sid, fs] of o.subs) if (fs.some((f) => matches(f, ev))) o.send(JSON.stringify(['EVENT', sid, ev]));
   }

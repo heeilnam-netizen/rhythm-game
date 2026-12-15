@@ -363,3 +363,28 @@ export async function pushGhDeploy(onStage) {
   await putGhFile(auth, 'index.html', htmlText, 'Deploy index.html (PC 실행기)', remoteHtml.sha);
   return { ok: true, count: libRes.count, html: 'uploaded' };
 }
+
+// ───────────── 점수판 백업 (관리자): relay 점수를 모아 scores.json 으로 GitHub 에 영구 보관
+export async function pushScoresBackup({ hide = [], message = '점수판 백업' } = {}) {
+  if (!isAdmin()) throw new Error('관리자 로그인이 필요해요.');
+  const Scores = await import('../online/scores.js');
+  const auth = getGhAuth();
+  const snap = await Scores.snapshotForBackup(hide);
+  const remote = await getGhFile(auth, 'scores.json').catch(() => ({ sha: null, text: '' }));
+  // GitHub 에 있던 것도 합침(다른 관리자 기기에서 올린 것)
+  try {
+    const old = remote.text ? JSON.parse(remote.text) : null;
+    if (old?.entries) { const k = (e) => e.board + '|' + e.id; const m = new Map(snap.entries.map((e) => [k(e), e])); for (const e of old.entries) { const o = m.get(k(e)); if (!o || e.score > o.score) m.set(k(e), e); } snap.entries = [...m.values()]; }
+    if (old?.hidden) snap.hidden = [...new Set([...snap.hidden, ...old.hidden])];
+  } catch {}
+  await putGhFile(auth, 'scores.json', JSON.stringify(snap), message, remote.sha);
+  storage.set('scores-backup-at', Date.now());
+  Scores.clearBackupCache();
+  return { ok: true, count: snap.entries.length };
+}
+/** 마지막 백업 후 6시간 지났으면 조용히 백업 */
+export function maybeAutoBackupScores() {
+  if (!isAdmin()) return;
+  if (Date.now() - (+storage.get('scores-backup-at', 0) || 0) < 6 * 3600e3) return;
+  pushScoresBackup({ message: '점수판 자동 백업' }).catch(() => {});
+}

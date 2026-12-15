@@ -26,6 +26,14 @@ export const RULES = {
   gaugeStart: 50, gaugeClear: 70, gaugeGainTotal: 180,
   gaugeMiss: -3, gaugeBreak: -3, gaugeEmpty: -0.5,
   emptyScoreUnit: 0.25,
+  // 난이도별 생존 게이지(리듬게임 '하드 게이지' 방식): 100%에서 시작, 0%가 되면 바로 게임 오버.
+  // 끝까지 살아남고 끝났을 때 clear% 이상이어야 클리어.
+  // gain: 곡 전체를 모두 맞히면 얻는 양(노트 수로 나눔), k: 노트 1개 놓치면 '맞힌 노트 k개'만큼 깎임(최소 minMiss%)
+  gaugeByDiff: {
+    easy: { clear: 40, gain: 160, k: 3.5, minMiss: 1.5, empty: 0.3 },
+    normal: { clear: 55, gain: 140, k: 5, minMiss: 2, empty: 0.5 },
+    hard: { clear: 70, gain: 120, k: 6, minMiss: 2, empty: 1 },
+  },
   rankScore: [['S', 950000], ['A', 900000], ['B', 800000], ['C', 700000]],
 };
 
@@ -58,8 +66,12 @@ export class Judge {
     this.counts = { perfect: 0, great: 0, good: 0, miss: 0, break: 0, empty: 0 };
     this.weightSum = 0; this.judgedUnits = 0;
     this.combo = 0; this.maxCombo = 0;
-    this.gauge = RULES.gaugeStart;
-    this.gaugeUnit = RULES.gaugeGainTotal / Math.max(1, this.units);
+    const G = RULES.gaugeByDiff[difficulty] || RULES.gaugeByDiff.normal;
+    this.gaugeClear = G.clear;
+    this.gauge = 100; this.failed = false;
+    this.gaugeUnit = G.gain / Math.max(1, this.units);
+    this.missLoss = Math.max(G.minMiss, this.gaugeUnit * G.k);
+    this.emptyLoss = G.empty;
     this.cursor = 0; // 이 앞의 노트는 머리·끝 모두 처리 완료
     this.lastT = -1e9;
   }
@@ -73,22 +85,25 @@ export class Judge {
   get done() { return this.judgedUnits >= this.units; }
 
   _apply(kind, deltaSec, lane, t, extra) {
+    const g0 = this.gauge;
     if (kind === 'empty') {
       this.counts.empty++;
-      this.gauge = clamp(this.gauge + RULES.gaugeEmpty);
+      this.gauge = clamp(this.gauge - this.emptyLoss);
     } else {
       this.counts[kind]++;
       this.judgedUnits++;
       this.weightSum += WEIGHT[kind];
       if (kind === 'miss' || kind === 'break') {
         this.combo = 0;
-        this.gauge = clamp(this.gauge + (kind === 'miss' ? RULES.gaugeMiss : RULES.gaugeBreak));
+        this.gauge = clamp(this.gauge - this.missLoss);
       } else {
         this.combo++; if (this.combo > this.maxCombo) this.maxCombo = this.combo;
         this.gauge = clamp(this.gauge + this.gaugeUnit * (kind === 'perfect' ? 1 : kind === 'great' ? 0.8 : 0.4));
       }
     }
-    const ev = { judge: kind, deltaMs: deltaSec == null ? null : Math.round(deltaSec * 1000), lane, combo: this.combo,
+    if (this.failed) this.gauge = g0; // 게임 오버 뒤에는 게이지 고정
+    if (this.gauge <= 0 && !this.failed) this.failed = true;
+    const ev = { failed: this.failed, judge: kind, deltaMs: deltaSec == null ? null : Math.round(deltaSec * 1000), lane, combo: this.combo,
       score: this.score, gauge: Math.round(this.gauge * 10) / 10, accuracy: Math.round(this.accuracy * 10) / 10, t, ...extra };
     this.onJudge(ev);
     return ev;
@@ -161,11 +176,11 @@ export class Judge {
   isHolding(noteIdx) { return this.notes.find((n) => n.i === noteIdx)?.holding; }
 
   result() {
-    const cleared = this.gauge >= RULES.gaugeClear;
+    const cleared = !this.failed && this.gauge >= this.gaugeClear;
     const score = this.score;
     return { score, maxCombo: this.maxCombo, accuracy: Math.round(this.finalAccuracy * 100) / 100,
       counts: { ...this.counts }, totalNotes: this.units, rank: rankFor(score, cleared), cleared,
-      gauge: Math.round(this.gauge * 10) / 10 };
+      gauge: Math.round(this.gauge * 10) / 10, failed: this.failed, gaugeClear: this.gaugeClear };
   }
 }
 function clamp(g) { return Math.max(0, Math.min(100, g)); }

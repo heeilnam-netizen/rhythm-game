@@ -44,6 +44,13 @@ export const settingsScreen = {
           } finally { syncBtn.disabled = false; syncBtn.textContent = '게임+악보 올리기'; }
         });
         const outBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, '로그아웃');
+        const bkBtn = h('button', { type: 'button', class: 'btn btn-sm' }, '점수판 백업');
+        bkBtn.addEventListener('click', async () => {
+          bkBtn.disabled = true; bkBtn.textContent = '백업 중…';
+          try { const r = await YtLib.pushScoresBackup(); toast(`점수 기록 ${r.count}개를 GitHub에 백업했어요.`, { kind: 'good' }); }
+          catch (e) { toast(e?.message || '백업하지 못했어요.', { kind: 'warn' }); }
+          finally { bkBtn.disabled = false; bkBtn.textContent = '점수판 백업'; }
+        });
         outBtn.addEventListener('click', () => { YtLib.logoutGh(); toast('GitHub 로그아웃했어요.'); renderGhGroup(); });
         // 어려움 방식 고르기(모두에게 적용) + 곡별 미리보기 표
         const styleBox = h('div');
@@ -88,7 +95,7 @@ export const settingsScreen = {
         ghGroup.replaceChildren(
           h('h2', { class: 'ui-set-h' }, '관리자 (악보 올리기)'),
           row('online', `@${auth.user} 관리자로 로그인됨`, (days != null ? (days <= 14 ? `⚠ 열쇠(토큰)가 ${Math.max(0, days)}일 뒤 끝나요. 새로 만들어 다시 로그인해 주세요. · ` : `열쇠 남은 기간 ${days}일 · `) : '') + '악보 목록(PC 실행기에서는 게임 파일도)을 올려요.', null),
-          h('div', { class: 'ui-btn-row', style: 'margin:4px 0 8px' }, syncBtn, outBtn),
+          h('div', { class: 'ui-btn-row', style: 'margin:4px 0 8px' }, syncBtn, bkBtn, outBtn),
           row('music', '자동 업로드', '유튜브 곡을 분석하거나 지울 때마다 바로 GitHub에 반영해요.', toggle({ label: '자동 업로드', checked: auth.autoUpload !== false, onChange: (v) => YtLib.setGhAuth({ autoUpload: v }) })),
           styleBox
         );

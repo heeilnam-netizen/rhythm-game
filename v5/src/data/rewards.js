@@ -64,6 +64,7 @@ export function computeReward(p, r, { mode = 'solo', won = false, now = Date.now
   const out = { breakdown: [], stars: 0, xp: 0, decayPct: 100, bonusStars: 0, note: '' };
   if (r.quit) { out.note = '중간에 그만둔 곡은 보상이 없어요.'; return out; }
   if (judged === 0) { out.note = '연주한 노트가 없어요.'; return out; }
+  if (!r.cleared) { out.note = r.gameOver ? '게임 오버! 클리어해야 별과 기록을 받아요.' : '클리어해야 별과 기록을 받아요.'; return out; }
   if (dur < RULES.minSec) { out.note = `${RULES.minSec}초보다 짧은 곡은 보상이 없어요.`; out.breakdown.push({ label: '곡이 너무 짧아요', stars: 0 }); return out; }
 
   const eff = Math.min(judged, RULES.maxNotes, Math.ceil(dur * RULES.maxNotesPerSec));
@@ -151,11 +152,11 @@ export function grantRewards(result, { mode = 'solo', won = false, now = Date.no
       const old = P.records[rk];
       const firstClear = r.cleared && !(old && old.clears > 0);
       if (firstClear) P.stats.songsCleared += 1;
-      const better = !old || (+r.score || 0) > old.best;
+      const better = !!r.cleared && (!old || (+r.score || 0) > old.best); // 클리어한 점수만 기록
       P.records[rk] = {
-        best: better ? Math.round(+r.score || 0) : old.best,
-        rank: better ? (r.rank || 'F') : old.rank,
-        accuracy: better ? +r.accuracy || 0 : old.accuracy,
+        best: better ? Math.round(+r.score || 0) : (old?.best ?? 0),
+        rank: better ? (r.rank || 'F') : (old?.rank || 'F'),
+        accuracy: better ? +r.accuracy || 0 : (old?.accuracy ?? 0),
         maxCombo: Math.max(old?.maxCombo || 0, +r.maxCombo || 0),
         plays: (old?.plays || 0) + 1, clears: (old?.clears || 0) + (r.cleared ? 1 : 0),
         title: r.title || old?.title || '', songType: r.songType || old?.songType || '', difficulty: r.difficulty || '', lastAt: calc.trustedTs || now,
@@ -177,7 +178,7 @@ export function grantRewards(result, { mode = 'solo', won = false, now = Date.no
     if (lvBonus) breakdown.push({ label: `레벨 업 보너스 (Lv.${before} → Lv.${after})`, stars: lvBonus });
     // 업적
     const got = [];
-    if (judged > 0) for (const a of ACHIEVEMENTS) {
+    if (judged > 0 && r.cleared) for (const a of ACHIEVEMENTS) { // 클리어한 판만 업적
       if (P.achievements.includes(a.id)) continue;
       let ok = false; try { ok = !!a.test(P, { ...r, counts: { perfect: 0, great: 0, good: 0, miss: 0, break: 0, empty: 0, ...r.counts } }); } catch {}
       if (ok) { P.achievements.push(a.id); got.push({ id: a.id, title: a.title, stars: a.stars }); }

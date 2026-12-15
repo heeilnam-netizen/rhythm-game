@@ -89,7 +89,7 @@ class Game {
     this.comboEl = h('div', { class: 'en-combo' });
     this.accEl = h('div', { class: 'en-acc' }, '정확도 —');
     this.gaugeFill = h('div', { class: 'en-gauge-fill' });
-    this.gaugeTxt = h('span', { class: 'en-gauge-txt' }, '50%');
+    this.gaugeTxt = h('span', { class: 'en-gauge-txt' }, '100%');
     this.pauseBtn = h('button', { class: 'en-pausebtn', type: 'button', 'aria-label': this.allowPause ? '일시정지' : '나가기', title: this.allowPause ? '일시정지 (Esc)' : '나가기' }, this.allowPause ? 'Ⅱ' : '✕');
     this.sideSlotEl = h('div', { class: 'en-sideslot' });
     const diffName = { easy: '쉬움', normal: '보통', hard: '어려움' }[this.difficulty];
@@ -97,7 +97,7 @@ class Game {
       h('div', { class: 'en-hud-head' }, h('div', { class: 'en-title' }, h('b', null, title), h('small', null, `${diffName} · ${this.keys}건반`)), this.pauseBtn),
       h('div', { class: 'en-hud-score' }, h('small', null, '점수'), this.scoreEl),
       h('div', { class: 'en-hud-row' }, this.comboEl, this.accEl),
-      h('div', { class: 'en-gauge', title: '게이지 70% 이상이면 클리어' }, this.gaugeFill, h('i', { class: 'en-gauge-line' }), this.gaugeTxt),
+      this.gaugeBox = h('div', { class: 'en-gauge', title: '게이지가 0%가 되면 게임 오버, 끝났을 때 선 위면 클리어' }, this.gaugeFill, this.gaugeLine = h('i', { class: 'en-gauge-line' }), this.gaugeTxt),
       this.sideSlotEl);
     this.sideR = h('div', { class: 'en-side en-side-r' }, this.hud);
     this.ytBox = h('div', { class: 'en-yt', hidden: true });
@@ -510,6 +510,7 @@ class Game {
 
   // ---------------- 판정 결과 ----------------
   onJudge(ev) {
+    if (ev.failed && !this.finished && this.phase !== 'ended') { this.updateHud?.(true); setTimeout(() => this.finish(), 0); }
     const P = performance.now();
     if (ev.judge === 'empty') {
       if (this.settings.sfx) this.bus?.empty();
@@ -598,7 +599,9 @@ class Game {
     this.accEl.textContent = j.judgedUnits ? `정확도 ${j.accuracy.toFixed(1)}%` : '정확도 —';
     const g = clamp(j.gauge, 0, 100);
     this.gaugeFill.style.width = g + '%';
-    this.gaugeFill.classList.toggle('en-ok', g >= 70);
+    const cl = this.judge?.gaugeClear ?? 70;
+    if (this.gaugeLine && this.gaugeLine.dataset.cl !== String(cl)) { this.gaugeLine.dataset.cl = String(cl); this.gaugeLine.style.left = cl + '%'; }
+    this.gaugeFill.classList.toggle('en-ok', g >= cl);
     this.gaugeFill.classList.toggle('en-low', g < 30);
     this.gaugeTxt.textContent = Math.round(g) + '%';
   }
@@ -819,7 +822,8 @@ class Game {
   finish() {
     if (this.finished) return;
     this.finished = true;
-    this.judge.flush();
+    const gameOver = !!this.judge.failed;
+    if (!gameOver) this.judge.flush();
     this.updateHud(true);
     const r = this.judge.result();
     const s = this.song;
@@ -828,11 +832,12 @@ class Game {
       playId: this.opts.playId || `p${Date.now().toString(36)}`, songKey: `${key}:${this.difficulty}:${this.keys}k`, title: this.title, songType: s.type, difficulty: this.difficulty,
       score: r.score, maxCombo: r.maxCombo, accuracy: r.accuracy, counts: r.counts, totalNotes: r.totalNotes, rank: r.rank, cleared: r.cleared,
       durationSec: Math.round(Math.max(0, Math.min(this.songTime(), this.lengthSec || 1e9))), quit: false,
-      keys: this.keys, gauge: r.gauge, bpm: this.chart.bpm,
+      keys: this.keys, gauge: r.gauge, bpm: this.chart.bpm, gameOver,
+      hardStyle: this.difficulty === 'hard' && s.type !== 'original' ? (s.hardStyle || chartStyle()) : 0,
     };
     this.result = result;
     this.setPhase('ended');
-    this.showOverlay('end', { text: r.cleared ? '클리어!' : '아쉬워요', error: !r.cleared });
+    this.showOverlay('end', { text: gameOver ? '게임 오버' : r.cleared ? '클리어!' : '아쉬워요', error: !r.cleared });
     this.endTimer = setTimeout(() => {
       this.stopSound();
       if (this.destroyed) return;

@@ -4,11 +4,47 @@ import { go, toast } from '../core/router.js';
 import * as CharComp from '../char/components.js';
 import { profile, avatar, fmtNum, diffLabel } from './common.js';
 import { icon } from './icons.js';
+import * as Scores from '../online/scores.js';
+import * as YtLib from '../engine/ytlibrary.js';
+
+// 점수판: 이 곡(난이도·건반 수 같은 것끼리) 순위
+function scoreBoard(box, r, p) {
+  const board = Scores.boardKey(r);
+  if (!board) { box.remove(); return; }
+  box.replaceChildren(h('h2', { class: 'ui-set-h' }, icon('trophy'), ' 점수판'), h('p', { class: 'ui-dim' }, r.cleared ? '내 점수를 올리고 순위를 불러오는 중…' : '순위를 불러오는 중…'));
+  const me = Scores.myEntryId(p);
+  const draw = (rows) => {
+    const myIdx = rows.findIndex((e) => e.id === me);
+    const top = rows.slice(0, 10);
+    const line = (e, i) => h('li', { class: 'ui-lb-row' + (e.id === me ? ' is-me' : '') },
+      h('span', { class: 'ui-lb-pos' }, String(i + 1)),
+      h('span', { class: 'ui-lb-name' }, e.name + (e.id === me ? ' (나)' : '')),
+      h('span', { class: 'ui-rank ui-rank-' + e.rank }, e.rank),
+      h('b', { class: 'ui-lb-score' }, fmtNum(e.score)),
+      YtLib.isAdmin() ? h('button', { type: 'button', class: 'btn btn-sm btn-ghost', title: '이 기록 숨기기(관리자)', onclick: async (ev) => {
+        ev.currentTarget.disabled = true;
+        try { await YtLib.pushScoresBackup({ hide: [e.board + '|' + e.id], message: '점수 기록 숨김' }); toast('이 기록을 숨겼어요.'); rows.splice(rows.indexOf(e), 1); draw(rows); }
+        catch (err) { toast(err?.message || '숨기지 못했어요.', { kind: 'warn' }); }
+      } }, '✕') : null);
+    const summary = myIdx >= 0 ? `이 곡 순위: ${myIdx + 1}위 / ${rows.length}명` : rows.length ? `${rows.length}명이 기록했어요.` : '아직 기록이 없어요. 클리어하면 첫 기록이 돼요!';
+    box.replaceChildren(
+      h('h2', { class: 'ui-set-h' }, icon('trophy'), ' 점수판'),
+      h('p', { class: 'ui-lb-sum' }, summary),
+      h('ol', { class: 'ui-lb' }, top.map(line), myIdx >= 10 ? [h('li', { class: 'ui-lb-gap' }, '…'), line(rows[myIdx], myIdx)] : null),
+      h('p', { class: 'ui-hint' }, `같은 곡·난이도·건반 수(${r.keys}개)끼리 겨뤄요. 클리어한 점수만 올라가요.`));
+  };
+  (async () => {
+    try { if (r.cleared) await Scores.submitScore(r, p); } catch (e) { console.warn('[score] submit', e); }
+    try { draw(await Scores.loadBoard(board)); } catch (e) { box.replaceChildren(h('p', { class: 'ui-dim' }, '점수판을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.')); }
+    YtLib.maybeAutoBackupScores();
+  })();
+}
 
 const JUDGES = [
   ['perfect', 'PERFECT'], ['great', 'GREAT'], ['good', 'GOOD'], ['miss', 'MISS'],
 ];
 function headline(r) {
+  if (r.gameOver) return ['게임 오버', '놓친 노트가 너무 많아 무대가 멈췄어요. 다시 도전해 봐요!'];
   if (!r.cleared) return ['아쉬워요!', '한 번 더 하면 더 잘할 수 있어요.'];
   if (r.rank === 'S') return ['최고의 무대!', '완벽에 가까워요!'];
   if (r.rank === 'A') return ['멋진 무대!', '아주 잘했어요!'];
@@ -33,6 +69,7 @@ export const resultScreen = {
     const counts = r.counts || {};
     const avBox = h('div', { class: 'ui-res-av' });
     const rewardBox = h('div', { class: 'ui-res-reward' });
+    const lbBox = h('section', { class: 'card ui-res-lb' });
 
     const extra = [];
     if (counts.break) extra.push(['놓친 롱노트', counts.break]);
@@ -48,17 +85,19 @@ export const resultScreen = {
               h('h1', { class: 'ui-res-title' }, title),
               h('p', { class: 'ui-dim' }, sub))),
           h('div', { class: 'ui-res-nums' },
-            h('div', null, h('small', null, '점수'), h('b', null, fmtNum(r.score))),
+            h('div', null, h('small', null, r.cleared ? '점수' : '점수 (클리어해야 인정)'), h('b', null, r.cleared ? fmtNum(r.score) : '—')),
             h('div', null, h('small', null, '정확도'), h('b', null, (Math.round((r.accuracy ?? 0) * 10) / 10) + '%')),
             h('div', null, h('small', null, '최대 콤보'), h('b', null, fmtNum(r.maxCombo)))),
           h('div', { class: 'ui-res-judges' }, JUDGES.map(([k, label]) =>
             h('div', { class: 'ui-judge ui-judge-' + k }, h('span', null, label), h('b', null, fmtNum(counts[k] || 0))))),
           extra.length ? h('p', { class: 'ui-res-extra' }, extra.map(([l, n]) => h('span', null, l + ' ', h('b', null, fmtNum(n)), '개'))) : null),
-        h('section', { class: 'card ui-res-side' }, avBox, rewardBox)),
+        h('section', { class: 'card ui-res-side' }, avBox, rewardBox),
+        lbBox),
       h('div', { class: 'ui-sticky-cta ui-res-actions' },
         h('button', { type: 'button', class: 'btn btn-ghost btn-lg', id: 'resList', onclick: () => go(from === 'mysong' ? 'mysong' : 'songs', {}, { replace: true }) }, icon('list'), from === 'mysong' ? '내 노래' : '곡 고르기'),
         h('button', { type: 'button', class: 'btn btn-primary btn-lg', id: 'resRetry', onclick: () => go('play', { song, difficulty, from }, { replace: true }) }, icon('retry'), '다시 하기'))));
 
+    scoreBoard(lbBox, r, p);
     const av = avatar(avBox, { profile: p, view: 'result' });
     try { av.setMood?.(moodOf(r)); } catch {}
     try {

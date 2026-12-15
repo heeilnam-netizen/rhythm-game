@@ -4,7 +4,7 @@
   {
    "name": "방 코드 6자, 혼동 문자 없음",
    "ok": true,
-   "detail": "RFVAWJ"
+   "detail": "9LA9HB"
   },
   {
    "name": "링크(#room=)로 열면 코드가 채워짐",
@@ -13,13 +13,13 @@
   {
    "name": "P2P 연결 + 입장 요청 도착(ms)",
    "ok": true,
-   "detail": 354
+   "detail": 278
   },
   {
    "name": "게스트 시계 보정(참값 +45000ms)",
    "ok": true,
    "detail": {
-    "offset": 44999.5,
+    "offset": 45000.5,
     "rtt": 1
    }
   },
@@ -49,8 +49,8 @@
    "name": "채팅 시각 표시(HH:MM, 게스트 기기 시계 기준, 분 경계 ±1)",
    "ok": true,
    "detail": {
-    "t": "18:23",
-    "exp": "18:23"
+    "t": "23:48",
+    "exp": "23:48"
    }
   },
   {
@@ -82,20 +82,20 @@
   {
    "name": "라운드1 동시 시작 오차(ms, 시계 -45초 기기)",
    "ok": true,
-   "detail": 14
+   "detail": 0
   },
   {
    "name": "대결 중 상대 점수·게이지 표시(sideSlot)",
    "ok": true,
    "detail": {
     "panelH": {
-     "score": "66,000",
+     "score": "56,000",
      "name": "딸",
-     "gauge": "33%",
+     "gauge": "28%",
      "inSlot": true
     },
     "panelK": {
-     "score": "96,000",
+     "score": "92,000",
      "face": "기쁨"
     }
    }
@@ -137,7 +137,7 @@
   {
    "name": "라운드3 동시 시작 오차(ms)",
    "ok": true,
-   "detail": -4.1
+   "detail": 4.5
   },
   {
    "name": "다시 하기 2회 후 라운드3 결과 정상",
@@ -171,12 +171,12 @@
   {
    "name": "상대 이탈: 연결 불안정 표시(≈6초 이내)",
    "ok": true,
-   "detail": 7327
+   "detail": 6838
   },
   {
    "name": "상대 이탈: 15초 무응답 → 기권 처리",
    "ok": true,
-   "detail": 15924
+   "detail": 15756
   },
   {
    "name": "이탈 기권 → 남은 사람 승리 결과",
@@ -213,24 +213,44 @@
    "ok": true,
    "detail": {
     "아빠": [
-     "error: Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED"
+     "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+     "error: Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+     "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
     ],
-    "엄마": [],
-    "모르는사람": [],
-    "딸": []
+    "엄마": [
+     "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "모르는사람": [
+     "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "딸": [
+     "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+     "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+     "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
    }
   }
  ],
  "errors": {
   "아빠": [
-   "error: Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED"
+   "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "error: Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+   "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
   ],
-  "엄마": [],
-  "모르는사람": [],
-  "딸": []
+  "엄마": [
+   "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "모르는사람": [
+   "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "딸": [
+   "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+   "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ]
  },
  "sync": {
-  "round1": 14,
-  "round3": -4.1
+  "round1": 0,
+  "round3": 4.5
  }
 }
