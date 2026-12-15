@@ -195,6 +195,7 @@ export const mysongScreen = {
       const isFile = W.source === 'file';
       if (!W.method) W.method = 'auto';
       let ytPlayerRef = null;
+      let ytPlayerErr = null;
       const bpmBig = h('div', { class: 'ui-bpm-big', 'aria-live': 'polite' });
       const methodBox = h('div', { class: 'ui-method-box' });
       const next = h('button', { type: 'button', class: 'btn btn-primary btn-lg', id: 'wizNext2' }, '다음', icon('next'));
@@ -226,8 +227,9 @@ export const mysongScreen = {
             ytPlayerRef = player;
           } catch (e) {
             if (dead) return;
-            box.replaceChildren(h('div', { class: 'ui-yt-off' }, icon('youtube'), h('span', null, e?.code === 153 || isFileProtocol() ? '이렇게 열면 유튜브가 안 나와요.' : '미리 듣기를 불러오지 못했어요.')));
-            hint.textContent = e?.code === 153 || isFileProtocol() ? '게임실행.bat으로 열거나 웹 주소로 열어 주세요.' : (e?.message || '인터넷 연결을 확인해 주세요. 빠르기는 숫자로 적어도 돼요.');
+            ytPlayerErr = e;
+            box.replaceChildren(h('div', { class: 'ui-yt-off' }, icon('youtube'), h('span', null, isFileProtocol() ? '파일(file://)로 직접 열면 유튜브가 차단돼요.' : e?.code === 153 ? '유튜브 임베드 인증(오류 153)에 실패했어요.' : '미리 듣기를 불러오지 못했어요.')));
+            hint.textContent = isFileProtocol() ? 'v5/launcher/게임실행.bat으로 열거나 https 웹 주소로 열어 주세요.' : e?.code === 153 ? '게임실행.bat(localhost)이나 https 웹 주소에서 다시 시도해 주세요.' : (e?.message || '인터넷 연결을 확인해 주세요. 빠르기는 숫자로 적어도 돼요.');
           }
         })();
       }
@@ -295,7 +297,7 @@ export const mysongScreen = {
           const ok = validBpm(r.bpm);
           box.replaceChildren(
             h('p', { class: 'ui-method-msg' }, ok ? `빠르기 ${Math.round(r.bpm)}을 찾았어요. ${confText(r.confidence)}` : '박자를 찾지 못했어요. 두드리기나 숫자 입력을 써 주세요.'),
-            (ok && candidates(r.candidates, W.bpm)) || '',
+            (ok && (r.confidence ?? 0) < 0.75 && candidates(r.candidates, W.bpm)) || '',
             h('div', { class: 'ui-btn-row' }, h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: run }, icon('retry'), '다시 분석')));
         }
         methodBox.append(box, msg);
@@ -303,41 +305,72 @@ export const mysongScreen = {
         return () => { try { ctl?.abort(); } catch {} };
       }
 
-      // 유튜브: 곡 전체를 2배속으로 한 번 들으며(화면 소리 공유) 빠르기·멜로디를 분석
+      // 유튜브: 로컬 실행기(/__yt_audio)가 있으면 직접 다운로드 분석, 없으면 2배속 화면 소리 공유
       function ytAutoPanel() {
         const box = h('div', { class: 'ui-method-panel' });
+        const isLocal = false; // 유튜브 음원 다운로드 분석은 쓰지 않음(유튜브 약관·저작권). 항상 재생 중 소리를 듣는 방식
+        if (!canShareScreenAudio() && !isLocal) {
+          box.append(
+            h('p', { class: 'ui-method-msg' }, '이 브라우저에서는 화면 소리 공유를 지원하지 않아요.'),
+            h('p', { class: 'ui-hint' }, '컴퓨터 크롬·엣지에서 할 수 있어요. 여기서는 두드리기나 숫자 입력을 써 주세요.'),
+            h('div', { class: 'ui-btn-row' },
+              h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { W.method = 'tap'; mseg.set('tap'); renderMethod(); } }, icon('hand'), '두드리기'),
+              h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { W.method = 'num'; mseg.set('num'); renderMethod(); } }, '숫자 입력')));
+          methodBox.append(box);
+          return () => {};
+        }
         const bar = h('div', { class: 'ui-progress' }, h('i'));
         let ctl = null;
+        const mode = getSettings()?.analysisMode || 'browser';
         const intro = () => box.replaceChildren(
-          h('p', { class: 'ui-method-msg' }, '노래를 2배속으로 한 번 들으면서 빠르기와 멜로디를 찾아요.'),
-          h('p', { class: 'ui-hint' }, '누르면 공유 창이 떠요. "이 탭"을 고르고 "탭 오디오 공유"를 켠 뒤 공유를 눌러 주세요.'),
+          h('p', { class: 'ui-method-msg' }, isLocal ? (mode === 'python' ? 'Python HPSS(방법 B)로 보컬·멜로디를 분리해 정밀 분석해요.' : '브라우저 내장 분석(방법 A)으로 멜로디와 박자를 바로 분석해요.') : '노래를 2배속으로 한 번 들으면서 빠르기와 멜로디를 찾아요.'),
+          h('p', { class: 'ui-hint' }, isLocal ? (mode === 'python' ? '보통 10초 정도 걸려요. (설정에서 A/B 방식을 바꿀 수 있어요)' : '보통 3~5초 정도 걸려요. (설정에서 A/B 방식을 바꿀 수 있어요)') : '누르면 공유 창이 떠요. "이 탭"을 고르고 "탭 오디오 공유"를 켠 뒤 공유를 눌러 주세요.'),
           h('button', { type: 'button', class: 'btn btn-primary', id: 'wizScan', onclick: run }, icon('music'), '자동 분석 시작'));
         const run = async () => {
-          if (!ytPlayerRef) { box.replaceChildren(h('p', { class: 'ui-method-msg' }, '유튜브 영상이 나온 다음에 다시 눌러 주세요.'), h('button', { type: 'button', class: 'btn btn-sm', onclick: run }, icon('retry'), '다시')); return; }
           ctl = new AbortController();
-          const msg = h('p', { class: 'ui-method-msg', 'aria-live': 'polite' }, '공유 창에서 "이 탭"과 "탭 오디오 공유"를 골라 주세요.');
+          const msg = h('p', { class: 'ui-method-msg', 'aria-live': 'polite' }, isLocal ? '유튜브 음원을 불러오는 중이에요…' : '공유 창에서 "이 탭"과 "탭 오디오 공유"를 골라 주세요.');
           box.replaceChildren(msg, bar, h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => ctl?.abort() }, '멈추기'));
-          bar.firstChild.style.width = '2%';
+          bar.firstChild.style.width = '8%';
           try {
-            const r = await Analyze.scanYouTubeAudio({ player: ytPlayerRef, lengthSec: W.lengthSec, rate: 2, signal: ctl.signal, onStage: (st, info) => {
-              if (st === 'listening') { bar.firstChild.style.width = Math.max(2, Math.round((info.progress || 0) * 100)) + '%'; msg.textContent = `2배속으로 듣는 중… ${fmtTime(info.mediaTime || 0)} / ${fmtTime(W.lengthSec || 0)}`; }
-              else if (st === 'analyzing') { msg.textContent = '멜로디와 박자를 정리하는 중…'; bar.firstChild.style.width = '100%'; }
-            } });
+            let r = null;
+            if (!r) {
+              if (ytPlayerErr) {
+                box.replaceChildren(
+                  h('p', { class: 'ui-method-msg' }, ytPlayerErr?.message || '유튜브 플레이어를 불러오지 못해 자동 분석을 할 수 없어요.'),
+                  h('div', { class: 'ui-btn-row' },
+                    h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { W.method = 'tap'; mseg.set('tap'); renderMethod(); } }, icon('hand'), '두드리기'),
+                    h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { W.method = 'num'; mseg.set('num'); renderMethod(); } }, '숫자 입력')));
+                return;
+              }
+              if (!ytPlayerRef) { box.replaceChildren(h('p', { class: 'ui-method-msg' }, '유튜브 영상이 아직 준비 중이에요. 영상이 나온 뒤에 다시 눌러 주세요.'), h('button', { type: 'button', class: 'btn btn-sm', onclick: run }, icon('retry'), '다시')); return; }
+              msg.textContent = '공유 창에서 "이 탭"과 "탭 오디오 공유"를 골라 주세요.';
+              bar.firstChild.style.width = '2%';
+              r = await Analyze.scanYouTubeAudio({ player: ytPlayerRef, lengthSec: W.lengthSec, rate: 2, signal: ctl.signal, onStage: (st, info) => {
+                if (st === 'starting') { msg.textContent = '유튜브 영상을 재생하는 중…'; }
+                else if (st === 'listening') { bar.firstChild.style.width = Math.max(2, Math.round((info.progress || 0) * 100)) + '%'; msg.textContent = `${info.rate || 2}배속으로 듣는 중… ${fmtTime(info.mediaTime || 0)} / ${fmtTime(info.duration || W.lengthSec || 0)}`; }
+                else if (st === 'analyzing') { msg.textContent = '멜로디와 박자를 정리하는 중…'; bar.firstChild.style.width = '100%'; }
+              } });
+            }
             W.analysis = r; W.analyzed = true;
+            if (r?.lengthSec > 0 && !W.lengthSec) W.lengthSec = r.lengthSec;
+            Analyze.cacheYouTubeAnalysis?.(W.videoId, r);
             if (validBpm(r.bpm)) setBpm(r.bpm, 'auto', { firstBeat: +r.firstBeat || 0 });
             done();
           } catch (e) {
             const aborted = e?.code === 'aborted' || ctl?.signal.aborted;
+            if (!aborted) console.warn('[ui] scanYouTubeAudio', e);
             box.replaceChildren(h('p', { class: 'ui-method-msg' }, aborted ? '분석을 멈췄어요.' : (e?.message || '분석하지 못했어요.')),
-              h('div', { class: 'ui-btn-row' }, h('button', { type: 'button', class: 'btn btn-sm', onclick: run }, icon('retry'), '다시 분석'),
-                h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { W.method = 'tap'; mseg.set('tap'); renderMethod(); } }, icon('hand'), '두드리기')));
+              h('div', { class: 'ui-btn-row' },
+                h('button', { type: 'button', class: 'btn btn-sm', onclick: run }, icon('retry'), '다시 분석'),
+                h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { W.method = 'tap'; mseg.set('tap'); renderMethod(); } }, icon('hand'), '두드리기'),
+                h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { W.method = 'num'; mseg.set('num'); renderMethod(); } }, '숫자 입력')));
           } finally { ctl = null; }
         };
         function done() {
           const r = W.analysis || {}; const ok = validBpm(r.bpm);
           box.replaceChildren(
             h('p', { class: 'ui-method-msg' }, ok ? `빠르기 ${Math.round(r.bpm)}을 찾았어요. 노트는 노래 멜로디에 맞춰 만들어요. ${confText(r.confidence)}` : '박자를 찾지 못했어요. 두드리기나 숫자 입력을 써 주세요.'),
-            (ok && candidates(r.candidates, W.bpm)) || '',
+            (ok && (r.confidence ?? 0) < 0.75 && candidates(r.candidates, W.bpm)) || '',
             h('div', { class: 'ui-btn-row' }, h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: run }, icon('retry'), '다시 분석')));
         }
         methodBox.append(box);
@@ -431,15 +464,17 @@ export const mysongScreen = {
             const r = await Analyze.measureTabAudio({ onStage, signal: ctl.signal, seconds: SEC });
             clearInterval(timer);
             if (validBpm(r?.bpm)) {
-              setBpm(r.bpm, 'share');
+              setBpm(r.bpm, 'share', r.firstBeat != null ? { firstBeat: +r.firstBeat || 0 } : {});
               panel.replaceChildren(h('p', { class: 'ui-method-msg' }, `빠르기 ${Math.round(r.bpm)}을 찾았어요. ${confText(r.confidence)}`), candidates(r.candidates, W.bpm) || '', h('div', { class: 'ui-btn-row' }, start));
             } else { panel.replaceChildren(h('p', { class: 'ui-method-msg' }, '박자를 찾지 못했어요. 노래가 나오는지 확인해 주세요.'), h('div', { class: 'ui-btn-row' }, start)); }
           } catch (e) {
             clearInterval(timer);
-            const n = e?.name || e?.code || '';
+            const n = e?.code || e?.name || '';
+            if (n !== 'aborted' && n !== 'AbortError') console.warn('[ui] measureTabAudio', e);
             const text = /Abort/i.test(n) || ctl?.signal.aborted ? '측정을 멈췄어요.'
-              : /NotAllowed|denied|cancel/i.test(n + (e?.message || '')) ? '공유를 취소했어요. 다시 해 보세요.'
-              : /audio|track/i.test(n + (e?.message || '')) ? '소리가 안 들어왔어요. ‘오디오 공유’를 켜 주세요.'
+              : e?.message ? e.message
+              : /NotAllowed|denied|cancel/i.test(n) ? '공유를 취소했어요. 다시 해 보세요.'
+              : /audio|track/i.test(n) ? '소리가 안 들어왔어요. ‘오디오 공유’를 켜 주세요.'
               : '측정하지 못했어요. 두드리기를 써 주세요.';
             panel.replaceChildren(h('p', { class: 'ui-method-msg' }, text), h('div', { class: 'ui-btn-row' }, start));
           } finally { start.disabled = false; ctl = null; }

@@ -12,7 +12,7 @@ export const KEY = 'profiles';
 export const V4_KEY = 'geonban-rhythm-file-v1';
 export const NAME_MAX = 12;
 export const WELCOME_STARS = 300;
-export const DEFAULT_SETTINGS = Object.freeze({ keys: 7, speed: 2.0, audioOffsetMs: 0, visualOffsetMs: 0, volume: 0.8, sfx: true, effects: true, laneCover: 0 });
+export const DEFAULT_SETTINGS = Object.freeze({ keys: 7, speed: 2.0, audioOffsetMs: 0, visualOffsetMs: 0, volume: 0.8, sfx: true, effects: true, laneCover: 0, analysisMode: 'browser' });
 
 // ── 작은 도우미
 const num = (v, d, lo = -Infinity, hi = Infinity) => { const n = typeof v === 'string' ? parseFloat(v) : v; return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -62,6 +62,7 @@ export function normalizeSettings(s) {
     sfx: typeof s.sfx === 'boolean' ? s.sfx : d.sfx,
     effects: typeof s.effects === 'boolean' ? s.effects : d.effects,
     laneCover: num(s.laneCover, d.laneCover, 0, 0.6),
+    analysisMode: ['browser', 'python'].includes(s.analysisMode) ? s.analysisMode : d.analysisMode,
   };
 }
 function normalizeRecord(r) {

@@ -190,7 +190,7 @@ body.shell-off #shellHeader,body.shell-off #shellTabs{display:none}
 .ui-home-lights i:nth-child(2){left:33%;animation-delay:-2s}
 .ui-home-lights i:nth-child(3){right:-4%;transform:rotate(18deg);background:linear-gradient(180deg,rgba(53,224,255,.25),transparent 70%);animation-delay:-4s}
 @keyframes ui-sweep{from{opacity:.5}to{opacity:1}}
-.ui-home-av{position:absolute;inset:4% 6% 0;display:flex;align-items:flex-end;justify-content:center;z-index:1}
+.ui-home-av{position:absolute;inset:0;display:flex;align-items:flex-end;justify-content:center;z-index:1}
 .ui-home-av img{max-height:100%;object-fit:contain}
 .ui-home-main{display:flex;flex-direction:column;gap:14px;align-items:flex-start}
 .ui-home-hello{color:var(--pink-2);font-weight:900;font-size:var(--fs-lg)}

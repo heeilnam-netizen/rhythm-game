@@ -69,7 +69,7 @@ export class LanePlacer {
   canUse(l, t, simulNow) {
     return l >= 0 && l < this.keys && this.freeAt[l] <= t + 1e-6 && this.activeHolds(t) + simulNow < this.maxSimul;
   }
-  pick(t, { want = null, simulNow = 0, avoid = [] } = {}) {
+  pick(t, { want = null, dir = 0, simulNow = 0, avoid = [] } = {}) {
     let target = want;
     if (target == null) {
       const deltas = [-2, -1, -1, 1, 1, 2, 0];
@@ -80,7 +80,10 @@ export class LanePlacer {
     }
     target = Math.max(0, Math.min(this.keys - 1, target));
     const order = [target];
-    for (let k = 1; k < this.keys; k++) { order.push(target + k, target - k); }
+    for (let k = 1; k < this.keys; k++) {
+      if (dir < 0) order.push(target - k, target + k);
+      else order.push(target + k, target - k);
+    }
     for (const l of order) {
       if (avoid.includes(l)) continue;
       if (this.canUse(l, t, simulNow)) return l;
@@ -94,29 +97,39 @@ export class LanePlacer {
   }
 }
 
-const DENSITY = { easy: 1.5, normal: 2.7, hard: 4.4 }; // 초당 노트(120BPM 기준)
+const DENSITY = { easy: 1.05, normal: 1.85, hard: 3.2 }; // 초당 노트(120BPM 기준)
 const GRID = { easy: 2, normal: 2, hard: 4 }; // 한 박을 몇 칸으로
-const CHORD_P = { easy: 0, normal: 0.10, hard: 0.2 };
-const LONG_P = { easy: 0.10, normal: 0.14, hard: 0.12 };
-const MINJACK = { easy: 0.42, normal: 0.26, hard: 0.17 };
-const SIMUL = { easy: 2, normal: 2, hard: 3 };
+const CHORD_P = { easy: 0, normal: 0.04, hard: 0.12 };
+const LONG_P = { easy: 0.08, normal: 0.12, hard: 0.12 };
+const MINJACK = { easy: 0.50, normal: 0.34, hard: 0.21 };
+const SIMUL = { easy: 1, normal: 2, hard: 3 };
 
 /**
  * 내 노래 채보: (BPM, 첫 박) 격자에 맞추고, 온셋 강도(env)가 있으면 강한 자리부터 고른다.
  * env: {data: Float32Array(0~), rate: 초당 프레임, t0: data[0]의 시각}  — 없으면(유튜브) 박자 패턴만으로.
  */
-export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = 'normal', keys = 7, env = null, seed = 1 }) {
+export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = 'normal', keys = 7, env = null, seed = 1, precomputedNotes = null }) {
   bpm = Math.max(40, Math.min(260, +bpm || 120));
+  if (Array.isArray(precomputedNotes) && precomputedNotes.length) {
+    return finalizeChart({ bpm, firstBeat, keys, difficulty, notes: precomputedNotes, lengthSec });
+  }
   const spb = 60 / bpm;
   // 너무 빠르거나 느린 BPM 은 격자를 바꿔 손으로 칠 수 있게
   let beatScale = 1;
   if (bpm < 75) beatScale = 0.5; else if (bpm > 190) beatScale = 2; // 박 하나를 반/두 배로 본다
   const unit = spb * beatScale; // 채보 기준 박 길이(초)
-  const grid = GRID[difficulty];
+  const grid = env ? (difficulty === 'easy' ? 2 : 4) : GRID[difficulty];
   const step = unit / grid;
   const rng = mulberry32(seed ^ hashStr(difficulty + keys));
   const startT = Math.max(1.5, firstBeat);
-  const endT = Math.max(startT + 4, (lengthSec || 60) - 1.5);
+  let endT = Math.max(startT + 4, (lengthSec || 60) - 1.5);
+  let musicSpans = null;
+  if (env) {
+    const activeEnd = detectMusicEnd(env, startT, endT);
+    if (activeEnd > startT + 4) endT = Math.min(endT, activeEnd);
+    // 라이브 영상: 곡 전후의 함성·박수·포즈·MC 구간은 박자에 맞는 소리가 없으므로 노트를 두지 않는다
+    musicSpans = detectMusicSpans(env, bpm, firstBeat, startT, endT);
+  }
   let nps = DENSITY[difficulty] * Math.min(1.35, Math.max(0.8, Math.sqrt(bpm * beatScale / 120)));
   if (keys === 5) nps *= 0.85;
   const perBeat = nps * unit;
@@ -130,7 +143,8 @@ export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = '
     const t = firstBeat + k * step;
     const pos = k % grid; const beatIdx = Math.floor(k / grid);
     let metric = pos === 0 ? (beatIdx % 4 === 0 ? 1.25 : beatIdx % 2 === 0 ? 1.05 : 1.0) : (grid === 4 && pos % 2 === 1 ? 0.35 : 0.6);
-    slots.push({ k, t, beat: (k * step) / spb, pos, metric, s: envAt ? envAt.peak(t, 0.03) : 0 });
+    if (!inMusic(musicSpans, t)) continue;
+    slots.push({ k, t, beat: (k * step) / spb, pos, metric, s: envAt ? envAt.peak(t, Math.min(0.045, step * 0.48)) : 0 });
   }
   if (envAt) normalizeStrength(slots);
   else patternStrength(slots, grid, rng);
@@ -145,13 +159,23 @@ export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = '
   const medE = median(barEnergy.filter((x) => x > 0)) || 1;
   for (let i = 0, b = 0; i < slots.length; i += barLen, b++) {
     const bar = slots.slice(i, i + barLen);
-    const intensity = envAt ? Math.max(0.45, Math.min(1.3, barEnergy[b] / medE)) : (0.85 + 0.3 * ((b >> 2) % 2));
+    const intensity = envAt ? Math.max(0.25, Math.min(1.45, barEnergy[b] / medE)) : (0.85 + 0.3 * ((b >> 2) % 2));
     const want = Math.round(perBeat * 4 * (bar.length / barLen) * intensity);
-    const ranked = bar.map((x) => ({ x, score: x.metric * (0.3 + x.s) + rng() * 0.05 })).sort((p, q) => q.score - p.score);
+    const ranked = bar.map((x, idx) => {
+      const prevS = idx > 0 ? bar[idx - 1].s : 0;
+      const nextS = idx + 1 < bar.length ? bar[idx + 1].s : 0;
+      const isPeak = envAt && x.s >= 0.22 && x.s >= prevS && x.s >= nextS ? 0.35 : 0;
+      // 강박(정박)에 실제 타격이 있으면 드럼 비트가 빠지지 않도록 우선권 부여
+      const beatLock = envAt && x.pos === 0 && x.s >= 0.32 ? 0.45 : 0;
+      return {
+        x,
+        score: envAt ? (x.s * 0.72 + x.metric * 0.28 + isPeak + beatLock + rng() * 0.015) : (x.metric * (0.3 + x.s) + rng() * 0.05),
+      };
+    }).sort((p, q) => q.score - p.score);
     let taken = 0;
     for (const { x } of ranked) {
       if (taken >= want) break;
-      if (envAt && x.s < 0.12 && x.metric < 1) continue; // 소리가 없는 자리에는 노트를 두지 않음
+      if (envAt && x.s < 0.18) continue; // 소리가 없는 자리(엔딩 포즈·간주 공백)에는 노트를 두지 않음
       if (difficulty === 'easy' && x.pos !== 0 && rng() < 0.5) continue;
       chosen.push(x); taken++;
     }
@@ -174,7 +198,8 @@ export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = '
       lenUnits = difficulty === 'easy' ? 2 : (gapBeats >= 2 && rng() < 0.5 ? 2 : 1);
       if (x.t + lenUnits * unit > endT) lenUnits = 0;
     }
-    const lane = placer.pick(x.t, melody ? { want: melody[i] } : {});
+    const mel = melody ? melody[i] : null;
+    const lane = placer.pick(x.t, mel ? { want: mel.lane, dir: mel.dir } : {});
     if (lane < 0) continue;
     const endTime = lenUnits ? x.t + lenUnits * unit : 0;
     placer.commit(lane, x.t, endTime, unit);
@@ -188,7 +213,7 @@ export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = '
   return finalizeChart({ bpm, firstBeat, keys, difficulty, notes, lengthSec });
 }
 
-// 멜로디에 맞춘 레인: 노트 자리의 주된 음높이를 앞뒤 8초 안에서 순위로 바꿔(높은 음 → 오른쪽) 레인 번호로
+// 멜로디에 맞춘 레인: 노트 자리의 주된 음높이를 앞뒤 8초 순위 + 직전 음과의 높낮이 윤곽으로 레인 번호 결정
 function melodyLanes(env, chosen, keys) {
   if (!env || !env.pitch || !chosen.length) return null;
   const { pitch, rate } = env; const t0 = env.t0 || 0;
@@ -198,34 +223,146 @@ function melodyLanes(env, chosen, keys) {
     return v.length ? median(v) : 0;
   };
   const ps = chosen.map((x) => at(x.t));
-  if (ps.filter((p) => p > 0).length < chosen.length * 0.5) return null;
-  const lanes = new Array(chosen.length);
+  if (ps.filter((p) => p > 0).length < chosen.length * 0.35) return null;
+  const out = new Array(chosen.length);
   let j0 = 0; let j1 = 0;
+  let prevP = 0; let prevLane = Math.floor(keys / 2);
   for (let i = 0; i < chosen.length; i++) {
     const t = chosen[i].t;
     while (chosen[j0].t < t - 8) j0++;
     while (j1 + 1 < chosen.length && chosen[j1 + 1].t <= t + 8) j1++;
     const p = ps[i];
-    if (!p) { lanes[i] = null; continue; }
+    if (!p) { out[i] = null; continue; }
     let below = 0; let cnt = 0;
     for (let k = j0; k <= j1; k++) { if (!ps[k]) continue; cnt++; if (ps[k] < p - 0.02) below++; else if (Math.abs(ps[k] - p) <= 0.02) below += 0.5; }
     const q = cnt ? below / cnt : 0.5;
-    lanes[i] = Math.max(0, Math.min(keys - 1, Math.round(q * (keys - 1))));
+    let lane = Math.max(0, Math.min(keys - 1, Math.round(q * (keys - 1))));
+    let dir = 0;
+    if (prevP > 0) {
+      const dp = p - prevP;
+      const semi = dp * 12; // 반음 단위 차이
+      if (Math.abs(semi) < 0.6) {
+        dir = 0; lane = prevLane;
+      } else {
+        dir = semi > 0 ? 1 : -1;
+        const stepLanes = Math.max(1, Math.min(3, Math.round(Math.abs(semi) / 2.5)));
+        const byStep = Math.max(0, Math.min(keys - 1, prevLane + dir * stepLanes));
+        lane = Math.round((byStep * 0.7) + (lane * 0.3));
+        if (dir > 0 && lane <= prevLane) lane = Math.min(keys - 1, prevLane + 1);
+        if (dir < 0 && lane >= prevLane) lane = Math.max(0, prevLane - 1);
+      }
+    }
+    prevP = p; prevLane = lane;
+    out[i] = { lane, dir };
   }
-  return lanes;
+  // 반복되는 4음 멜로디 모티프에 일관된 손가락 패턴 적용
+  const motifMap = new Map();
+  for (let i = 0; i + 3 < chosen.length; i++) {
+    if (!ps[i] || !ps[i + 1] || !ps[i + 2] || !ps[i + 3] || !out[i] || !out[i + 1] || !out[i + 2] || !out[i + 3]) continue;
+    const step = (d) => Math.max(-2, Math.min(2, Math.round(d * 12 / 2)));
+    const sig = `${step(ps[i + 1] - ps[i])},${step(ps[i + 2] - ps[i + 1])},${step(ps[i + 3] - ps[i + 2])}`;
+    const saved = motifMap.get(sig);
+    if (saved) {
+      const base = out[i].lane;
+      for (let k = 1; k <= 3; k++) {
+        const target = Math.max(0, Math.min(keys - 1, base + saved[k]));
+        out[i + k] = { lane: target, dir: Math.sign(target - out[i + k - 1].lane) };
+      }
+    } else {
+      const b = out[i].lane;
+      motifMap.set(sig, [0, out[i + 1].lane - b, out[i + 2].lane - b, out[i + 3].lane - b]);
+    }
+  }
+  return out;
 }
 function median(a) { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; }
 
-function makeEnvSampler(env) {
+// 곡 끝(엔딩 포즈·박수·무음 구간) 직전의 실제 음악/멜로디 종료 시각을 찾는다.
+/**
+ * 박자에 맞는 소리가 이어지는 구간(음악)만 찾는다. [{start, end}] (없으면 null)
+ * 창(3초)마다 "곡의 8분음표 격자 위치의 소리 세기"를 "격자를 엇갈리게 옮긴 위치"와 비교한다.
+ * 음악은 격자 위에서 훨씬 세고(비율 > 1.3), 관객 함성·박수·말소리는 박자와 무관해 비율이 1 근처다.
+ */
+export function detectMusicSpans(env, bpm, firstBeat, startT, endT) {
   const { data, rate } = env; const t0 = env.t0 || 0;
+  const spb = 60 / bpm; const step = spb / 2; // 8분음표
+  const win = 3.0, hop = 0.25, half = Math.max(1, Math.round(0.012 * rate));
+  const at = (t) => { const c = Math.round((t - t0) * rate); let m = 0; for (let i = c - half; i <= c + half; i++) if (i >= 0 && i < data.length && data[i] > m) m = data[i]; return m; };
+  const gridScore = (a, b, shift) => { let s = 0, c = 0; let k = Math.ceil((a - firstBeat - shift) / step); for (let t = firstBeat + shift + k * step; t < b; t += step) { s += at(t); c++; } return c ? s / c : 0; };
+  const ws = [];
+  for (let c = startT; c <= endT; c += hop) {
+    const a = c - win / 2, b = c + win / 2;
+    const on = gridScore(a, b, 0);
+    let off = 0; for (const f of [0.2, 0.4, 0.6, 0.8]) off += gridScore(a, b, f * step); off /= 4;
+    ws.push({ t: c, on, ratio: on / (off + 1e-9) });
+  }
+  if (ws.length < 8) return null;
+  const onSorted = ws.map((w) => w.on).sort((x, y) => x - y); const onMed = onSorted[Math.floor(onSorted.length * 0.6)] || 1e-9;
+  const isMusic = ws.map((w) => w.ratio >= 1.3 && w.on >= onMed * 0.12);
+  // 짧은 끊김(2초 미만)은 메우고, 짧은 음악 조각(2초 미만)은 버린다
+  const fill = (arr, val, maxRun) => { let i = 0; while (i < arr.length) { if (arr[i] === val) { let j = i; while (j < arr.length && arr[j] === val) j++; if (i > 0 && j < arr.length && (j - i) * hop < maxRun) for (let k = i; k < j; k++) arr[k] = !val; i = j; } else i++; } };
+  fill(isMusic, false, 2.0);
+  fill(isMusic, true, 2.0);
+  const spans = []; let i = 0;
+  while (i < ws.length) { if (!isMusic[i]) { i++; continue; } let j = i; while (j < ws.length && isMusic[j]) j++;
+    const s0 = ws[i].t - (i === 0 ? win / 2 : hop * 2), s1 = ws[j - 1].t + (j === ws.length ? win / 2 : hop * 2);
+    if (s1 - s0 >= 4) spans.push({ start: Math.max(startT, s0), end: Math.min(endT, s1) }); i = j; }
+  // 안쪽의 짧은 비음악 구간(8초 미만, 예: 드럼 빠진 브릿지)은 음악으로 본다
+  for (let k = spans.length - 1; k > 0; k--) if (spans[k].start - spans[k - 1].end < 8) { spans[k - 1].end = spans[k].end; spans.splice(k, 1); }
+  // 경계 다듬기: 창(3초) 때문에 넓게 잡힌 시작·끝을, 격자 위 소리가 실제로 이어지는 첫·마지막 박까지 좁힌다
+  for (const sp of spans) {
+    const pts = []; let k = Math.ceil((sp.start - firstBeat) / step); for (let t = firstBeat + k * step; t <= sp.end; t += step) pts.push({ t, v: at(t) });
+    if (pts.length < 8) continue;
+    const sorted = pts.map((p) => p.v).sort((x, y) => x - y); const thr = sorted[Math.floor(sorted.length * 0.5)] * 0.3;
+    const strongRun = (i, dir) => { let c = 0; for (let j = 0; j < 4; j++) { const p = pts[i + dir * j]; if (p && p.v >= thr) c++; } return c >= 3; };
+    let a = 0; while (a < pts.length - 4 && !(pts[a].v >= thr && strongRun(a, 1))) a++;
+    let b = pts.length - 1; while (b > a + 4 && !(pts[b].v >= thr && strongRun(b, -1))) b--;
+    sp.start = Math.max(sp.start, pts[a].t - step * 0.4); sp.end = Math.min(sp.end, pts[b].t + step * 0.4);
+  }
+  return spans.length ? spans : null;
+}
+export function inMusic(spans, t) { if (!spans) return true; for (const s of spans) if (t >= s.start && t <= s.end) return true; return false; }
+
+function detectMusicEnd(env, startT, maxEndT) {
+  const { data, melodyData, pitch, rate } = env;
+  const t0 = env.t0 || 0;
+  const winSec = 0.5;
+  const step = Math.max(1, Math.round(rate * winSec));
+  const wins = [];
+  for (let i = 0; i < data.length; i += step) {
+    const t = t0 + i / rate;
+    if (t < startT || t > maxEndT) continue;
+    const end = Math.min(data.length, i + step);
+    let e = 0; let pCnt = 0;
+    for (let j = i; j < end; j++) {
+      const v = melodyData ? (0.4 * data[j] + 0.6 * melodyData[j]) : data[j];
+      e += v;
+      if (pitch && pitch[j] > 0) pCnt++;
+    }
+    const len = Math.max(1, end - i);
+    wins.push({ t: t + winSec, e: e / len, hasPitch: pCnt >= len * 0.12 });
+  }
+  if (wins.length < 6) return maxEndT;
+  const active = wins.map((w) => w.e).filter((e) => e > 0).sort((a, b) => a - b);
+  const med = active[Math.floor(active.length * 0.5)] || 0;
+  if (!med) return maxEndT;
+  const thr = med * 0.15;
+  let lastActive = wins.length - 1;
+  while (lastActive > 0 && wins[lastActive].e < thr && !wins[lastActive].hasPitch) lastActive--;
+  return Math.min(maxEndT, wins[lastActive].t + 0.35);
+}
+
+function makeEnvSampler(env) {
+  const { data, melodyData, rate } = env; const t0 = env.t0 || 0;
+  const val = (i) => melodyData ? (0.45 * data[i] + 0.55 * melodyData[i]) : data[i];
   return {
     peak(t, w) {
       const a = Math.max(0, Math.floor((t - w - t0) * rate)); const b = Math.min(data.length - 1, Math.ceil((t + w - t0) * rate));
-      let m = 0; for (let i = a; i <= b; i++) if (data[i] > m) m = data[i]; return m;
+      let m = 0; for (let i = a; i <= b; i++) { const v = val(i); if (v > m) m = v; } return m;
     },
     mean(t1, t2) {
       const a = Math.max(0, Math.floor((t1 - t0) * rate)); const b = Math.min(data.length - 1, Math.ceil((t2 - t0) * rate));
-      let s = 0; let c = 0; for (let i = a; i <= b; i++) { s += data[i]; c++; } return c ? s / c : 0;
+      let s = 0; let c = 0; for (let i = a; i <= b; i++) { s += val(i); c++; } return c ? s / c : 0;
     },
   };
 }
@@ -234,13 +371,15 @@ function sustainAfter(envAt, t, unit) {
   return envAt.mean(t + unit * 0.2, t + unit * 1.2) < envAt.peak(t, 0.03) * 0.25;
 }
 function normalizeStrength(slots) {
-  // 32칸 이동 창의 90% 분위수로 나눠 0~1.x 로
+  // 32칸 이동 창의 90% 분위수 + 전역 기준을 함께 사용해 조용한 구간 잡음 증폭 방지
   const W = 32;
   const vals = slots.map((x) => x.s);
+  const sortedAll = [...vals].sort((p, q) => p - q);
+  const globalFloor = (sortedAll[Math.floor(sortedAll.length * 0.85)] || 1e-9) * 0.35;
   for (let i = 0; i < slots.length; i++) {
     const a = Math.max(0, i - W); const b = Math.min(slots.length, i + W);
     const win = vals.slice(a, b).sort((p, q) => p - q);
-    const ref = win[Math.floor(win.length * 0.9)] || 1e-9;
+    const ref = Math.max(globalFloor, win[Math.floor(win.length * 0.9)] || 1e-9);
     slots[i].s = Math.min(1.5, vals[i] / ref);
   }
 }

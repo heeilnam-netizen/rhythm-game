@@ -30,7 +30,14 @@ function cleanResult(r) {
 function cleanSong(s) {
   if (!s || typeof s !== 'object') return null;
   if (s.type === 'original') return { type: 'original', id: str(s.id, 40), title: str(s.title, 60) };
-  if (s.type === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(s.videoId)) return { type: 'youtube', videoId: s.videoId, title: str(s.title, 80) || '유튜브 곡', bpm: num(s.bpm, 40, 300, 120), firstBeat: num(s.firstBeat, 0, 30), lengthSec: num(s.lengthSec, 0, 1200) };
+  if (s.type === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(s.videoId)) {
+    const out = { type: 'youtube', videoId: s.videoId, title: str(s.title, 80) || '유튜브 곡', bpm: num(s.bpm, 40, 300, 120), firstBeat: num(s.firstBeat, 0, 30), lengthSec: num(s.lengthSec, 0, 1200) };
+    const es = s.envSummary;
+    if (es && typeof es === 'object' && typeof es.b === 'string' && es.b.length <= 80000) {
+      out.envSummary = { r: num(es.r, 5, 100, 20), t0: num(es.t0, -5, 5, 0), b: es.b };
+    }
+    return out;
+  }
   return null;
 }
 

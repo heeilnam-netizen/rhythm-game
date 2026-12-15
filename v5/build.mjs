@@ -2,7 +2,8 @@
 import * as esbuild from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
-const root = path.dirname(new URL(import.meta.url).pathname);
+import { fileURLToPath } from 'node:url';
+const root = path.dirname(fileURLToPath(import.meta.url));
 const watch = process.argv.includes('--watch');
 const outArg = process.argv.find((a) => a.startsWith('--out='));
 const outDir = path.join(root, outArg ? outArg.slice(6) : 'dist');

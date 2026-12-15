@@ -250,23 +250,23 @@ export function createAvatar(el, opts = {}) {
       const cx = (m.face[0] + m.face[2]) / 2 * CW, cy = (m.face[1] + m.face[3]) / 2 * CH;
       x = W / 2 - cx * k; y = H * 0.55 - cy * k;
     } else {
-      const floorY = st.view === 'stage' ? 0.965 : 0.975;
+      const floorY = st.view === 'stage' ? 0.96 : 0.97;
       const room = st.view === 'stage' ? 0.86 : 0.9;
-      k = Math.min((H * room) / 840, (W * 1.9) / CW);
-      x = W / 2 - (CW / 2) * k; y = H * floorY - 880 * k;
+      k = Math.min((H * room) / 864, (W * 0.94) / 416);
+      x = W / 2 - (CW / 2) * k; y = H * floorY - 898 * k;
     }
     fig.k = k;
     fig.pos.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${k.toFixed(4)})`;
     root.style.setProperty('--fig-k', k);
     if (root.classList.contains('ch-has-cam')) {
-      const cwid = Math.round(Math.max(64, Math.min(st.view === 'result' ? 180 : 210, W * (st.view === 'card' ? 0.3 : 0.4), H * 0.34)));
+      const cwid = Math.round(Math.max(44, Math.min(st.view === 'result' ? 180 : 210, W * (st.view === 'card' ? 0.3 : 0.4), H * 0.34)));
       const chei = Math.round(cwid * 1.15);
       cam.style.width = cwid + 'px'; cam.style.height = chei + 'px';
       const cm = camFig.meta || metaOf(st.character, EXPR[st.mood]);
-      const fw = faceW(cm); const ck = (cwid * 0.6) / fw;
+      const fw = faceW(cm); const ck = (cwid * 0.72) / fw; // 얼굴을 크게: 표정 사진(기본 의상)의 옷깃이 다른 의상 위에 보이지 않게
       const cx = (cm.face[0] + cm.face[2]) / 2 * CW, cy = (cm.face[1] + cm.face[3]) / 2 * CH;
       camFig.k = ck;
-      camFig.pos.style.transform = `translate(${(cwid / 2 - cx * ck).toFixed(1)}px, ${(chei * 0.5 - cy * ck).toFixed(1)}px) scale(${ck.toFixed(4)})`;
+      camFig.pos.style.transform = `translate(${(cwid / 2 - cx * ck).toFixed(1)}px, ${(chei * 0.46 - cy * ck).toFixed(1)}px) scale(${ck.toFixed(4)})`;
     }
   }
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => layout(false)) : null;

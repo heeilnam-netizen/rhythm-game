@@ -20,12 +20,18 @@ export function getNetConfig() {
 export function saveAdvanced(adv) { storage.set('online-advanced', adv); }
 export function loadAdvanced() { return storage.get('online-advanced', {}) || {}; }
 
+const DEFAULT_STUN = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
+
 export function createTransport(code, handlers = {}) {
   const cfg = getNetConfig();
   const conf = { appId: APP_ID, password: code + SALT, relayConfig: { warnOnRelayFailure: false } };
   if (cfg.relays) conf.relayConfig.urls = cfg.relays;
   if (cfg.turn) conf.turnConfig = cfg.turn;
-  if (cfg.noStun) conf.rtcConfig = { iceServers: [] };
+  conf.rtcConfig = cfg.noStun ? { iceServers: [] } : { iceServers: DEFAULT_STUN };
   const room = joinRoom(conf, 'duel-' + code);
   const [send, onMsg] = (() => { const a = room.makeAction('m'); return [a.send, a.onMessage]; })();
   const peers = new Set();

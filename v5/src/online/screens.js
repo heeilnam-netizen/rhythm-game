@@ -9,7 +9,7 @@ import { CHARACTERS } from '../char/catalog.js';
 import { ORIGINAL_SONGS } from '../engine/songs.js';
 import { startGame } from '../engine/game.js';
 import { parseYouTubeId, getVideoInfo } from '../engine/youtube.js';
-import { TapTempo } from '../engine/analyze.js';
+import { TapTempo, cachedYouTubeAnalysis, packEnv, unpackEnv } from '../engine/analyze.js';
 import { qrSvg } from './qr.js';
 import { newRoomCode, parseRoomCode, formatCode, roomLink, isLocalPage, PUBLIC_URL } from './code.js';
 import { loadAdvanced, saveAdvanced } from './net.js';
@@ -274,22 +274,31 @@ function mountLobby(el) {
     const err = h('p', { class: 'on-err', role: 'alert' });
     const tap = new TapTempo(); const tapBtn = h('button', { class: 'btn btn-sm btn-ghost', type: 'button' }, '두드리기');
     tapBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); const r = tap.tap(performance.now()); if (r && r.bpm) { bpm.value = String(Math.round(r.bpm)); tapBtn.textContent = '두드리기 (' + r.count + ')'; } });
+    url.addEventListener('input', () => {
+      const id = parseYouTubeId(url.value.trim());
+      const c = id ? cachedYouTubeAnalysis(id) : null;
+      if (c?.bpm && !bpm.value) bpm.value = String(Math.round(c.bpm));
+    });
     const use = async (e) => {
       const id = parseYouTubeId(url.value.trim());
       if (!id) { err.textContent = '유튜브 링크를 확인해 주세요.'; return; }
+      const cached = cachedYouTubeAnalysis(id);
+      if (!bpm.value && cached?.bpm) bpm.value = String(Math.round(cached.bpm));
       const b = Number(bpm.value);
       if (!(b >= 40 && b <= 300)) { err.textContent = '빠르기(BPM)를 40~300 사이로 넣어 주세요. 모르면 노래를 들으며 "두드리기"를 박자에 맞춰 눌러요.'; return; }
       err.textContent = ''; const btn = e.currentTarget; btn.disabled = true;
       let info = { title: '', lengthSec: 0 };
       try { info = await Promise.race([getVideoInfo(id), new Promise((r) => setTimeout(() => r(info), 4000))]) || info; } catch {}
       btn.disabled = false;
-      N.setSong({ type: 'youtube', videoId: id, title: info.title || '유튜브 곡', bpm: b, firstBeat: 0, lengthSec: info.lengthSec || 0 }, st.difficulty);
+      const envSummary = cached?.env ? packEnv(cached.env) : null;
+      N.setSong({ type: 'youtube', videoId: id, title: info.title || '유튜브 곡', bpm: b, firstBeat: cached?.firstBeat || 0, lengthSec: cached?.lengthSec || info.lengthSec || 0, envSummary }, st.difficulty);
     };
+    const hasMel = !!(cur?.envSummary || (cur && cachedYouTubeAnalysis(cur.videoId)?.env));
     return h('div', { class: 'on-yt' },
       h('label', { class: 'on-field' }, h('span', null, '유튜브 링크'), url),
       h('div', { class: 'on-bpm-row' }, h('label', { class: 'on-field' }, h('span', null, '빠르기(BPM)'), bpm), tapBtn),
       h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: use }, '이 곡으로 하기'), err,
-      h('p', { class: 'on-dim on-small' }, '유튜브 곡은 각자 재생 버튼을 눌러 시작하고, 점수로 겨뤄요.'));
+      h('p', { class: 'on-dim on-small' }, hasMel ? '멜로디 분석 데이터가 포함돼 상대와 같은 멜로디 노트로 대결해요.' : '‘내 노래로’에서 먼저 자동 분석한 유튜브 링크를 넣으면 멜로디·박자에 맞춘 노트로 대결해요.'));
   }
 
   // 준비/시작
@@ -460,7 +469,7 @@ function mountBattle(el) {
 
   const settings = { ...(DEFAULT_SETTINGS || {}), ...(prof?.settings || {}) };
   const opts = {
-    song: st.song.type === 'original' ? { type: 'original', id: st.song.id } : { type: 'youtube', videoId: st.song.videoId, title: st.song.title, bpm: st.song.bpm, firstBeat: st.song.firstBeat || 0, lengthSec: st.song.lengthSec || 0 },
+    song: st.song.type === 'original' ? { type: 'original', id: st.song.id } : { type: 'youtube', videoId: st.song.videoId, title: st.song.title, bpm: st.song.bpm, firstBeat: st.song.firstBeat || 0, lengthSec: st.song.lengthSec || 0, env: st.song.envSummary ? unpackEnv(st.song.envSummary) : null },
     difficulty: st.difficulty, settings,
     avatar: me ? { character: me.character, equip: me.equip, adjust: me.adjust } : null,
     playId: 'duel:' + S.code + ':' + round + ':' + S.clientId,

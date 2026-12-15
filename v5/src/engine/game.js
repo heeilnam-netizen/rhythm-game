@@ -7,7 +7,7 @@ import { buildOriginalChart, getSongDef, ORIGINAL_SONGS } from './songs.js';
 import { buildCustomChart, hashStr } from './chart.js';
 import { getAudioContext, unlockAudio, SoundBus, SynthPlayer } from './audio.js';
 import { SynthClock, MediaClock, YouTubeClock, LeadInClock, TailClock } from './clock.js';
-import { envelopeForFile } from './analyze.js';
+import { envelopeForFile, cachedYouTubeAnalysis } from './analyze.js';
 import { createPlayer, youtubeErrorMessage } from './youtube.js';
 
 export const KEYMAP = {
@@ -187,7 +187,8 @@ class Game {
       this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: lengthSec || 180, difficulty: this.difficulty, keys: this.keys, env, seed: hashStr(s.key || s.title || 'file') });
       this.lengthSec = lengthSec;
     } else if (s.type === 'youtube') {
-      this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: s.lengthSec || 180, difficulty: this.difficulty, keys: this.keys, env: s.env || null, seed: hashStr(s.videoId || 'yt') });
+      const ytEnv = s.env || cachedYouTubeAnalysis(s.videoId)?.env || null;
+      this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: s.lengthSec || 180, difficulty: this.difficulty, keys: this.keys, env: ytEnv, seed: hashStr(s.videoId || 'yt') });
       this.lengthSec = s.lengthSec || 0;
     } else throw new Error('알 수 없는 곡 종류예요.');
     this.judge = new Judge(this.chart.notes, { difficulty: this.difficulty, onJudge: (ev) => this.onJudge(ev) });

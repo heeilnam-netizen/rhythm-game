@@ -7,7 +7,7 @@
 // DOM 이 없는 함수(analyzeSamples, TapTempo)는 node 에서도 돈다.
 
 const MIN_BPM = 60; const MAX_BPM = 200;
-const ONSET_BIAS = 0.014; // 엔벨로프 시각 보정(초). tests/engine/analyze.test.mjs 로 측정해 정함
+const ONSET_BIAS = 0.012; // 엔벨로프 시각 보정(초). tests/beat/run.mjs 로 실제 타격 시각과 맞춰 정함(0.035 는 23ms 늦었음)
 
 // ---------- FFT ----------
 const fftCache = new Map();
@@ -49,36 +49,74 @@ export function onsetEnvelope(x, sr) {
   const re = new Float32Array(N); const im = new Float32Array(N);
   const hist = [new Float32Array(nb), new Float32Array(nb), new Float32Array(nb)];
   const data = new Float32Array(frames);
-  const pitch = new Float32Array(frames); // 프레임별 주된 음높이(log2 Hz). 멜로디에 맞춘 레인 배치용
-  const pLo = Math.max(1, Math.round((130 / sr) * N)); const pHi = Math.min(N / 2 - 1, Math.round((1800 / sr) * N));
+  const melFlux = new Float32Array(frames);
+  const rawPitch = new Float32Array(frames); // 프레임별 주된 멜로디 음높이(log2 Hz)
+  const melLo = Math.max(1, Math.round((220 / sr) * N)); const melHi = Math.min(maxBin, Math.round((4500 / sr) * N));
+  const pLo = Math.max(1, Math.round((110 / sr) * N)); const pHi = Math.min(N / 2 - 1, Math.round((2800 / sr) * N));
+  const mag = new Float32Array(N / 2);
   for (let f = 0; f < frames; f++) {
     const off = f * hop;
     for (let i = 0; i < N; i++) { re[i] = x[off + i] * t.win[i]; im[i] = 0; }
     fft(re, im, t);
     const cur = hist[f % 3]; const prev = hist[(f + 1) % 3]; // 두 칸 전(10ms)과 비교
-    let flux = 0;
+    let flux = 0; let mFlux = 0; let mCnt = 0;
     for (let k = 0; k < nb; k++) {
       let e = 0; for (let j = bands[k][0]; j < bands[k][1]; j++) e += re[j] * re[j] + im[j] * im[j];
       const v = Math.log(1 + 1000 * e / (bands[k][1] - bands[k][0]));
       cur[k] = v;
-      if (f >= 2) { const d = v - prev[k]; if (d > 0) flux += d; }
+      if (f >= 2) {
+        const d = v - prev[k];
+        if (d > 0) {
+          flux += d;
+          if (bands[k][0] >= melLo && bands[k][0] <= melHi) { mFlux += d; mCnt++; }
+        }
+      }
     }
     data[f] = flux / nb;
+    melFlux[f] = mCnt ? mFlux / mCnt : data[f];
+    // 배음 합산(Harmonic Summation)으로 베이스가 아닌 주 멜로디/리드 기본음 추정
+    let sumMag = 0;
+    const hMax = Math.min(N / 2 - 1, Math.round((5600 / sr) * N));
+    for (let j = pLo; j <= hMax; j++) { const m = Math.hypot(re[j], im[j]); mag[j] = m; if (j <= pHi) sumMag += m; }
+    const meanMag = sumMag / Math.max(1, pHi - pLo + 1);
     let pb = 0; let pm = 0;
-    for (let j = pLo; j <= pHi; j++) { const m = re[j] * re[j] + im[j] * im[j]; if (m > pm) { pm = m; pb = j; } }
-    pitch[f] = pb ? Math.log2((pb * sr) / N) : 0;
+    for (let j = pLo; j <= pHi; j++) {
+      const freq = (j * sr) / N;
+      const w = freq < 190 ? 0.55 : freq <= 950 ? 1.15 : 0.85; // 보컬/리드 + 고음 호루라기/신스 음역
+      let h = mag[j];
+      if (j * 2 <= hMax) h += 0.7 * mag[j * 2];
+      if (j * 3 <= hMax) h += 0.45 * mag[j * 3];
+      if (j * 4 <= hMax) h += 0.25 * mag[j * 4];
+      const score = h * w;
+      if (score > pm) { pm = score; pb = j; }
+    }
+    rawPitch[f] = (pb && meanMag > 0 && mag[pb] > meanMag * 1.8) ? Math.log2((pb * sr) / N) : 0;
+  }
+  // 5프레임(약 25ms) 중앙값 필터로 옥타브/잡음 튐 제거
+  const pitch = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) {
+    const win = [];
+    for (let d = -2; d <= 2; d++) { const v = rawPitch[f + d]; if (v > 0) win.push(v); }
+    if (win.length >= 2) { win.sort((a, b) => a - b); pitch[f] = win[win.length >> 1]; }
   }
   // 이동 평균을 빼고 반파 정류(지속음·잡음 바닥 제거)
   const rate = sr / hop; const W = Math.round(rate * 0.25);
-  const out = new Float32Array(frames); let acc = 0;
+  const out = new Float32Array(frames);
+  const melodyData = new Float32Array(frames);
   const pre = new Float64Array(frames + 1); for (let i = 0; i < frames; i++) pre[i + 1] = pre[i] + data[i];
+  const mPre = new Float64Array(frames + 1); for (let i = 0; i < frames; i++) mPre[i + 1] = mPre[i] + melFlux[i];
   for (let i = 0; i < frames; i++) {
     const a = Math.max(0, i - W); const z = Math.min(frames, i + W + 1);
-    acc = (pre[z] - pre[a]) / (z - a);
+    const acc = (pre[z] - pre[a]) / (z - a);
     out[i] = Math.max(0, data[i] - acc * 1.1);
+    const mAcc = (mPre[z] - mPre[a]) / (z - a);
+    let md = Math.max(0, melFlux[i] - mAcc * 1.05);
+    // 음높이가 반음 이상 뚜렷하게 바뀐 순간 보너스(레가토 멜로디 포착)
+    if (i >= 3 && pitch[i] > 0 && pitch[i - 3] > 0 && Math.abs(pitch[i] - pitch[i - 3]) >= 0.055) md += mAcc * 0.8 + 0.05;
+    melodyData[i] = md;
   }
   // 시각: 두 프레임 차이의 중심 ≈ (f-1)*hop + N/2
-  return { data: out, rate, t0: (N / 2 - hop) / sr + ONSET_BIAS, pitch };
+  return { data: out, melodyData, rate, t0: (N / 2 - hop) / sr + ONSET_BIAS, pitch };
 }
 
 export function smooth(data, sigmaFrames) {
@@ -231,13 +269,62 @@ export function refine(es, rate, bpm0, from, to, spanFrac = 0.02, stepBpm = 0.1,
 
 // ---------- 브라우저 쪽 ----------
 const analysisCache = new WeakMap();
+const ytCache = new Map();
 /** 내부용: analyzeFile 이 만든 엔벨로프(채보 생성에 씀) */
 export function cachedEnvelope(file) { return analysisCache.get(file)?.env || null; }
+export function cacheYouTubeAnalysis(videoId, res) { if (videoId && res) ytCache.set(videoId, res); }
+export function cachedYouTubeAnalysis(videoId) { return videoId ? (ytCache.get(videoId) || null) : null; }
+
+/** 온라인 공유용: 엔벨로프를 20Hz base64 문자열로 압축 */
+export function packEnv(env) {
+  if (!env || !env.data?.length) return null;
+  const srcR = env.rate || 200; const dstR = 20;
+  const dur = env.data.length / srcR;
+  const n = Math.min(8000, Math.ceil(dur * dstR));
+  const step = srcR / dstR;
+  let maxD = 1e-6; let maxM = 1e-6;
+  for (let i = 0; i < env.data.length; i++) {
+    if (env.data[i] > maxD) maxD = env.data[i];
+    if (env.melodyData && env.melodyData[i] > maxM) maxM = env.melodyData[i];
+  }
+  const bytes = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor(i * step); const b = Math.min(env.data.length - 1, Math.ceil((i + 1) * step));
+    let d = 0; let m = 0; let p = 0;
+    for (let j = a; j <= b; j++) {
+      if (env.data[j] > d) d = env.data[j];
+      if (env.melodyData && env.melodyData[j] > m) m = env.melodyData[j];
+      if (env.pitch && env.pitch[j] > 0) p = env.pitch[j];
+    }
+    bytes[i * 4] = Math.min(255, Math.round((d / maxD) * 255));
+    bytes[i * 4 + 1] = env.melodyData ? Math.min(255, Math.round((m / maxM) * 255)) : bytes[i * 4];
+    const pEnc = p > 0 ? Math.max(1, Math.min(65535, Math.round(p * 4000))) : 0;
+    bytes[i * 4 + 2] = pEnc & 255;
+    bytes[i * 4 + 3] = (pEnc >> 8) & 255;
+  }
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return { r: dstR, t0: env.t0 || 0, b: btoa(bin) };
+}
+export function unpackEnv(pk) {
+  if (!pk || typeof pk.b !== 'string' || !pk.r) return null;
+  try {
+    const bin = atob(pk.b);
+    const n = Math.floor(bin.length / 4);
+    const data = new Float32Array(n); const melodyData = new Float32Array(n); const pitch = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      data[i] = bin.charCodeAt(i * 4) / 255;
+      melodyData[i] = bin.charCodeAt(i * 4 + 1) / 255;
+      const pEnc = bin.charCodeAt(i * 4 + 2) | (bin.charCodeAt(i * 4 + 3) << 8);
+      pitch[i] = pEnc ? pEnc / 4000 : 0;
+    }
+    return { data, melodyData, pitch, rate: pk.r, t0: +pk.t0 || 0 };
+  } catch { return null; }
+}
 
 function abortErr() { const e = new Error('취소했어요.'); e.code = 'aborted'; e.name = 'AbortError'; return e; }
 
-export async function decodeToMono(file, { signal } = {}) {
-  const buf = await file.arrayBuffer();
+export async function decodeBufferToMono(buf, { signal } = {}) {
   if (signal?.aborted) throw abortErr();
   const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   const sr = 22050;
@@ -248,6 +335,11 @@ export async function decodeToMono(file, { signal } = {}) {
   const n = audio.length; const mono = new Float32Array(n);
   for (let c = 0; c < audio.numberOfChannels; c++) { const d = audio.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / audio.numberOfChannels; }
   return { mono, sr: audio.sampleRate };
+}
+
+export async function decodeToMono(file, { signal } = {}) {
+  const buf = await file.arrayBuffer();
+  return decodeBufferToMono(buf, { signal });
 }
 
 /** 파일 분석: {bpm, firstBeat, confidence, candidates, lengthSec} (+env 는 캐시에만) */
@@ -279,21 +371,53 @@ export async function envelopeForFile(file, opts) {
  * getMediaTime 을 주면 그 영상 시각 기준 첫 박(firstBeat)도 계산한다.
  * 오류: Error.code = 'unsupported' | 'denied' | 'noaudio' | 'silent' | 'aborted'
  */
+async function requestDisplayAudioStream(md) {
+  const rich = { video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, preferCurrentTab: true, selfBrowserSurface: 'include', systemAudio: 'include' };
+  const t0 = performance.now();
+  try {
+    return await md.getDisplayMedia(rich);
+  } catch (e) {
+    const dt = performance.now() - t0;
+    // 사용자가 직접 취소한 경우(창이 떴다가 닫힘)만 즉시 중단, 그 외(옵션 미지원/즉시 거부)는 기본 옵션으로 재시도
+    if ((e?.name === 'NotAllowedError' || e?.name === 'AbortError') && dt >= 300) {
+      throw codeErr('denied', '화면 소리 공유를 하지 않았어요.');
+    }
+    const t1 = performance.now();
+    try {
+      return await md.getDisplayMedia({ video: true, audio: true });
+    } catch (e2) {
+      const dt2 = performance.now() - t1;
+      console.warn('[analyze] getDisplayMedia', e2?.name, e2?.message || e2, 'dt=', Math.round(dt2));
+      if (e2?.name === 'NotAllowedError' || e2?.name === 'AbortError') {
+        if (dt2 < 250) throw codeErr('blocked', '브라우저에서 화면 공유가 차단되어 있어요. 주소창 왼쪽 아이콘(ⓘ)에서 권한을 확인하거나 크롬에서 시도해 주세요.');
+        throw codeErr('denied', '화면 소리 공유를 하지 않았어요.');
+      }
+      if (e2?.name === 'NotSupportedError') throw codeErr('unsupported', '이 브라우저는 화면 소리 공유를 지원하지 않아요. 두드리기로 재 주세요.');
+      if (e2?.name === 'NotFoundError') throw codeErr('noaudio', '공유할 수 있는 화면이나 소리를 찾지 못했어요.');
+      throw codeErr('denied', `화면 소리 공유를 시작하지 못했어요. (${e2?.name || '오류'})`);
+    }
+  }
+}
+
 export async function measureTabAudio({ onStage, signal, seconds = 12, getMediaTime } = {}) {
   const md = navigator.mediaDevices;
   if (!md || !md.getDisplayMedia) throw codeErr('unsupported', '이 브라우저는 화면 소리 공유를 지원하지 않아요. 두드리기로 재 주세요.');
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ctx = AC ? new AC() : null;
+  ctx?.resume().catch(() => {});
   onStage?.('pick');
   let stream;
   try {
-    stream = await md.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, preferCurrentTab: true, selfBrowserSurface: 'include', systemAudio: 'include' });
-  } catch (e) { throw codeErr('denied', '화면 소리 공유를 하지 않았어요.'); }
+    stream = await requestDisplayAudioStream(md);
+  } catch (e) {
+    try { ctx?.close(); } catch {}
+    throw e;
+  }
   const stopAll = () => stream.getTracks().forEach((t) => t.stop());
   try {
-    stream.getVideoTracks().forEach((t) => t.stop());
     const at = stream.getAudioTracks()[0];
     if (!at) throw codeErr('noaudio', '소리가 공유되지 않았어요. 공유할 때 "탭 오디오 공유"를 켜 주세요.');
-    const AC = window.AudioContext || window.webkitAudioContext;
-    const ctx = new AC();
+    if (!ctx) throw codeErr('unsupported', '이 브라우저는 오디오 분석을 지원하지 않아요.');
     await ctx.resume().catch(() => {});
     const src = ctx.createMediaStreamSource(new MediaStream([at]));
     const proc = ctx.createScriptProcessor(4096, 1, 1);
@@ -301,9 +425,12 @@ export async function measureTabAudio({ onStage, signal, seconds = 12, getMediaT
     const chunks = []; let total = 0; const need = Math.round(seconds * ctx.sampleRate);
     const marks = []; // [샘플 위치, 영상 시각]
     await new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(codeErr('aborted', '취소했어요.'));
       const onAbort = () => reject(codeErr('aborted', '취소했어요.'));
+      const onEnd = () => reject(codeErr('aborted', '화면 공유가 끝났어요.'));
       signal?.addEventListener('abort', onAbort, { once: true });
-      at.addEventListener('ended', () => reject(codeErr('aborted', '화면 공유가 끝났어요.')), { once: true });
+      at.addEventListener('ended', onEnd, { once: true });
+      const wd = setInterval(() => { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); }, 500);
       proc.onaudioprocess = (e) => {
         const d = e.inputBuffer.getChannelData(0);
         if (getMediaTime) { try { const mt = getMediaTime(); if (Number.isFinite(mt)) marks.push([total, mt, e.playbackTime]); } catch {} }
@@ -312,7 +439,9 @@ export async function measureTabAudio({ onStage, signal, seconds = 12, getMediaT
         if (total >= need) resolve();
       };
       src.connect(proc); proc.connect(sink); sink.connect(ctx.destination);
-    }).finally(() => { try { proc.disconnect(); src.disconnect(); } catch {} });
+      // cleanup registered via finally below
+      ctx._cleanupMeasure = () => { clearInterval(wd); signal?.removeEventListener('abort', onAbort); at.removeEventListener('ended', onEnd); };
+    }).finally(() => { try { ctx._cleanupMeasure?.(); delete ctx._cleanupMeasure; } catch {} try { proc.disconnect(); src.disconnect(); } catch {} });
     onStage?.('analyzing');
     const mono = new Float32Array(total); let off = 0; for (const c of chunks) { mono.set(c, off); off += c.length; }
     let peak = 0; for (let i = 0; i < mono.length; i++) peak = Math.max(peak, Math.abs(mono[i]));
@@ -373,21 +502,28 @@ export async function scanYouTubeAudio({ player, lengthSec = 0, rate = 2, onStag
   if (!player) throw codeErr('noplayer', '유튜브 플레이어가 아직 준비되지 않았어요.');
   const dur = lengthSec || Math.round(player.getDuration?.() || 0);
   if (!(dur > 5)) throw codeErr('nolength', '영상 길이를 아직 모르겠어요. 잠시 뒤 다시 해 주세요.');
-  const rates = player.getAvailablePlaybackRates?.() || [1];
-  const r = rates.includes(rate) ? rate : Math.max(...rates.filter((x) => x <= rate), 1);
+  const pickRate = (rates, target) => {
+    const list = Array.isArray(rates) && rates.length ? rates : [1];
+    return list.includes(target) ? target : Math.max(...list.filter((x) => x <= target), 1);
+  };
+  let r = pickRate(player.getAvailablePlaybackRates?.(), rate);
+  const AC = window.AudioContext || window.webkitAudioContext;
+  let ctx = AC ? new AC() : null;
+  ctx?.resume().catch(() => {});
   onStage?.('pick');
   let stream;
   try {
-    stream = await md.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, preferCurrentTab: true, selfBrowserSurface: 'include', systemAudio: 'include' });
-  } catch (e) { throw codeErr('denied', '화면 소리 공유를 하지 않았어요.'); }
+    stream = await requestDisplayAudioStream(md);
+  } catch (e) {
+    try { ctx?.close(); } catch {}
+    throw e;
+  }
   const stopAll = () => stream.getTracks().forEach((t) => t.stop());
-  const AC = window.AudioContext || window.webkitAudioContext;
-  let ctx = null;
   try {
-    stream.getVideoTracks().forEach((t) => t.stop());
     const at = stream.getAudioTracks()[0];
     if (!at) throw codeErr('noaudio', '소리가 공유되지 않았어요. 공유할 때 "탭 오디오 공유"를 켜 주세요.');
-    ctx = new AC(); await ctx.resume().catch(() => {});
+    if (!ctx) throw codeErr('unsupported', '이 브라우저는 오디오 분석을 지원하지 않아요.');
+    await ctx.resume().catch(() => {});
     const sr = ctx.sampleRate;
     const src = ctx.createMediaStreamSource(new MediaStream([at]));
     const BUF = 1024;
@@ -395,26 +531,80 @@ export async function scanYouTubeAudio({ player, lengthSec = 0, rate = 2, onStag
     const sink = ctx.createGain(); sink.gain.value = 0;
     const chunks = []; let total = 0;
     const marks = []; // [캡처 시각(초), 영상 시각(초)] — 영상 시각 값이 새로 바뀐 순간만(오래된 값 제외)
-    let lastMt = -1; let maxMt = 0;
-    try { player.seekTo(0, true); player.setPlaybackRate(r); player.playVideo(); } catch {}
+    let lastMt = -1; let maxMt = 0; let sawPlaying = false; let rateApplied = false; let actualRate = r;
+    let playingSec = 0; let livePeak = 0;
+    try {
+      if (player.isMuted?.()) player.unMute?.();
+      if (player.getVolume?.() === 0) player.setVolume?.(100);
+      player.seekTo(0, true);
+      player.setPlaybackRate(r);
+      player.playVideo();
+    } catch {}
+    onStage?.('starting', { duration: dur, rate: r });
     await new Promise((resolve, reject) => {
-      const onAbort = () => reject(codeErr('aborted', '취소했어요.'));
+      if (signal?.aborted) return reject(codeErr('aborted', '취소했어요.'));
+      let settled = false;
+      const doneRes = (v) => { if (!settled) { settled = true; resolve(v); } };
+      const doneRej = (e) => { if (!settled) { settled = true; reject(e); } };
+      const onAbort = () => doneRej(codeErr('aborted', '취소했어요.'));
+      const onEnded = () => {
+        if (sawPlaying && maxMt >= dur - 2) doneRes('ended-share');
+        else doneRej(codeErr('ended-share', '화면 공유가 중간에 끝났어요. 끝까지 공유를 유지해 주세요.'));
+      };
       signal?.addEventListener('abort', onAbort, { once: true });
-      at.addEventListener('ended', () => resolve('ended-share'), { once: true });
-      let idle = 0;
+      at.addEventListener('ended', onEnded, { once: true });
+      let lastProgressMs = performance.now();
+      const wd = setInterval(() => {
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        let st = -1;
+        try { st = player.getPlayerState(); } catch {}
+        if (st === 1 && playingSec > 8 && livePeak < 0.0002) {
+          doneRej(codeErr('silent', '소리가 들리지 않았어요. "탭 오디오 공유"를 켜고 유튜브 음소거를 해제해 주세요.'));
+          return;
+        }
+        if (performance.now() - lastProgressMs > 25000) {
+          doneRej(codeErr('stalled', '영상이 재생되지 않고 있어요. 유튜브 영상이 재생 중인지 확인한 뒤 다시 해 주세요.'));
+        }
+      }, 500);
       proc.onaudioprocess = (e) => {
         const d = e.inputBuffer.getChannelData(0);
         chunks.push(new Float32Array(d)); total += d.length;
+        for (let i = 0; i < d.length; i += 16) { const v = Math.abs(d[i]); if (v > livePeak) livePeak = v; }
         let mt = NaN; let st = -1;
         try { mt = player.getCurrentTime(); st = player.getPlayerState(); } catch {}
-        if (Number.isFinite(mt) && mt !== lastMt && st === 1) { marks.push([total / sr, mt]); lastMt = mt; if (mt > maxMt) maxMt = mt; idle = 0; }
-        else idle += d.length / sr;
-        onStage?.('listening', { progress: Math.min(1, maxMt / dur), mediaTime: maxMt });
-        if (st === 0 || maxMt >= dur - 0.4) resolve('ended');
-        else if (idle > 25 && maxMt > 1) reject(codeErr('stalled', '영상이 멈춰 있어요. 재생한 채로 다시 해 주세요.'));
+        if (st === 1) {
+          if (!sawPlaying) {
+            sawPlaying = true;
+            lastProgressMs = performance.now();
+          }
+          if (!rateApplied) {
+            rateApplied = true;
+            try {
+              r = pickRate(player.getAvailablePlaybackRates?.(), rate);
+              player.setPlaybackRate?.(r);
+              actualRate = Number(player.getPlaybackRate?.()) || r;
+            } catch {}
+          }
+          playingSec += d.length / sr;
+          if (Number.isFinite(mt)) {
+            if (mt < lastMt - 1) { marks.length = 0; maxMt = 0; lastMt = -1; }
+            if (mt !== lastMt) {
+              marks.push([total / sr, mt]);
+              lastMt = mt;
+              if (mt > maxMt) { maxMt = mt; lastProgressMs = performance.now(); }
+            }
+          }
+          onStage?.('listening', { progress: Math.min(1, maxMt / dur), mediaTime: maxMt, duration: dur, rate: actualRate });
+        }
+        if (sawPlaying && maxMt > 1 && (st === 0 || maxMt >= dur - 0.4)) doneRes('ended');
       };
       src.connect(proc); proc.connect(sink); sink.connect(ctx.destination);
-    }).finally(() => { try { proc.disconnect(); src.disconnect(); } catch {} try { player.pauseVideo(); player.setPlaybackRate(1); player.seekTo(0, true); } catch {} });
+      ctx._cleanupScan = () => { clearInterval(wd); signal?.removeEventListener('abort', onAbort); at.removeEventListener('ended', onEnded); };
+    }).finally(() => {
+      try { ctx._cleanupScan?.(); delete ctx._cleanupScan; } catch {}
+      try { proc.disconnect(); src.disconnect(); } catch {}
+      try { player.pauseVideo(); player.setPlaybackRate(1); player.seekTo(0, true); } catch {}
+    });
     onStage?.('analyzing');
     const mono = new Float32Array(total); let off = 0; for (const c of chunks) { mono.set(c, off); off += c.length; }
     let peak = 0; for (let i = 0; i < mono.length; i += 7) peak = Math.max(peak, Math.abs(mono[i]));
@@ -422,21 +612,22 @@ export async function scanYouTubeAudio({ player, lengthSec = 0, rate = 2, onStag
     if (marks.length < 8) throw codeErr('nomarks', '영상 재생을 따라가지 못했어요. 다시 해 주세요.');
     await new Promise((res) => setTimeout(res, 0));
     const capEnv = onsetEnvelope(mono, sr);
-    const map = buildCaptureMap(marks, r);
+    const map = buildCaptureMap(marks, actualRate || r);
     // 영상 시각 기준 엔벨로프로 다시 맞춤(200프레임/초)
     const R = 200; const n = Math.ceil(dur * R);
-    const data = new Float32Array(n); const pitch = new Float32Array(n);
+    const data = new Float32Array(n); const melodyData = new Float32Array(n); const pitch = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const c = map(i / R); if (c == null) continue;
       const fx = (c - capEnv.t0) * capEnv.rate; const fi = Math.floor(fx);
       if (fi < 0 || fi + 1 >= capEnv.data.length) continue;
       data[i] = Math.max(capEnv.data[fi], capEnv.data[fi + 1]);
+      if (capEnv.melodyData) melodyData[i] = Math.max(capEnv.melodyData[fi], capEnv.melodyData[fi + 1]);
       pitch[i] = capEnv.pitch[Math.round(fx)] || 0;
     }
     // 캡처 처리 지연(시험에서 일정하게 +25ms 늦음)을 보정
-    const env = { data, rate: R, t0: -0.025, pitch };
+    const env = { data, melodyData, rate: R, t0: -0.025, pitch };
     const a = analyzeEnvelope(env, dur);
-    const out = { bpm: a.bpm, firstBeat: a.firstBeat, confidence: a.confidence, candidates: a.candidates, lengthSec: dur, env, scanRate: r };
+    const out = { bpm: a.bpm, firstBeat: a.firstBeat, confidence: a.confidence, candidates: a.candidates, lengthSec: dur, env, scanRate: actualRate || r };
     onStage?.('done', out);
     return out;
   } finally { stopAll(); try { ctx?.close(); } catch {} }
@@ -444,18 +635,23 @@ export async function scanYouTubeAudio({ player, lengthSec = 0, rate = 2, onStag
 
 // 영상 시각 → 캡처 시각 함수. 연속 재생 구간마다 직선 맞춤(영상 시각 보고가 늦게 오는 오차를 평균으로 줄임)
 function buildCaptureMap(marks, rate) {
+  if (!marks || !marks.length) return () => null;
   const segs = []; let cur = [marks[0]];
   for (let i = 1; i < marks.length; i++) {
     const [c0, m0] = marks[i - 1]; const [c1, m1] = marks[i];
     const sl = (m1 - m0) / Math.max(1e-6, c1 - c0);
-    if (m1 < m0 || (c1 - c0 > 1.5) || (c1 - c0 > 0.3 && (sl < rate * 0.4 || sl > rate * 2.5))) { segs.push(cur); cur = []; }
+    if (m1 < m0 || (c1 - c0 > 1.5) || (c1 - c0 > 0.3 && (sl < rate * 0.3 || sl > rate * 3.0))) { segs.push(cur); cur = []; }
     cur.push(marks[i]);
   }
   segs.push(cur);
-  const fits = segs.filter((s) => s.length >= 3).map((s) => {
+  let fits = segs.filter((s) => s.length >= 3).map((s) => {
     const f = linfit(s.map((m) => m[1]), s.map((m) => m[0])); // 캡처 = a*영상 + b
     return f ? { a: f.a, b: f.b, m0: s[0][1], m1: s[s.length - 1][1] } : null;
   }).filter(Boolean);
+  if (!fits.length && marks.length >= 2) {
+    const f = linfit(marks.map((m) => m[1]), marks.map((m) => m[0]));
+    if (f && f.a > 0) fits = [{ a: f.a, b: f.b, m0: marks[0][1], m1: marks[marks.length - 1][1] }];
+  }
   return (m) => {
     let best = null; let bd = Infinity;
     for (const f of fits) { const d = m < f.m0 ? f.m0 - m : m > f.m1 ? m - f.m1 : 0; if (d < bd) { bd = d; best = f; } }
