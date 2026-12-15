@@ -342,6 +342,79 @@ export async function decodeToMono(file, { signal } = {}) {
   return decodeBufferToMono(buf, { signal });
 }
 
+/** 로컬 런처(/__yt_audio)가 있을 때 유튜브 오디오를 직접 받아 멜로디·박자 분석 */
+export async function analyzeYouTubeServer(videoId, { onStage, signal } = {}) {
+  if (!/^https?:$/.test(location.protocol) || !/^(localhost|127\.0\.0\.1)$/i.test(location.hostname)) {
+    throw codeErr('no-local-yt', '로컬 실행기에서만 직접 다운로드 분석이 돼요.');
+  }
+  onStage?.('downloading');
+  let res;
+  try {
+    res = await fetch(`/__yt_audio?id=${encodeURIComponent(videoId)}`, { signal });
+  } catch (e) {
+    if (signal?.aborted) throw codeErr('aborted', '취소했어요.');
+    throw codeErr('no-local-yt', '로컬 오디오 서버에 연결하지 못했어요.');
+  }
+  if (!res.ok) {
+    if (res.status === 404 || res.status === 501) throw codeErr('no-local-yt', '로컬 다운로더가 없어요.');
+    let msg = '유튜브 오디오를 가져오지 못했어요.';
+    try { const j = await res.json(); if (j?.error) msg = j.error; } catch {}
+    throw codeErr('yt-dl-fail', msg);
+  }
+  onStage?.('analyzing');
+  const buf = await res.arrayBuffer();
+  if (signal?.aborted) throw codeErr('aborted', '취소했어요.');
+  const { mono, sr } = await decodeBufferToMono(buf, { signal });
+  if (signal?.aborted) throw codeErr('aborted', '취소했어요.');
+  await new Promise((r) => setTimeout(r, 0));
+  const r = analyzeSamples(mono, sr);
+  const out = { bpm: r.bpm, firstBeat: r.firstBeat, confidence: r.confidence, candidates: r.candidates, lengthSec: Math.round(r.lengthSec * 100) / 100, env: r.env, scanRate: 0, mode: 'browser' };
+  onStage?.('done', out);
+  return out;
+}
+
+function b64ToF32(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Float32Array(bytes.buffer);
+}
+
+/** 방법 B: 로컬 Python HPSS(보컬·멜로디 분리) 정밀 분석 */
+export async function analyzeYouTubePython(videoId, { onStage, signal } = {}) {
+  if (!/^https?:$/.test(location.protocol) || !/^(localhost|127\.0\.0\.1)$/i.test(location.hostname)) {
+    throw codeErr('no-local-yt', 'Python 정밀 분석은 PC 로컬 실행기에서만 쓸 수 있어요.');
+  }
+  onStage?.('downloading');
+  let res;
+  try {
+    res = await fetch(`/__yt_analyze?id=${encodeURIComponent(videoId)}`, { signal });
+  } catch (e) {
+    if (signal?.aborted) throw codeErr('aborted', '취소했어요.');
+    throw codeErr('no-local-yt', '로컬 Python 분석기에 연결하지 못했어요.');
+  }
+  if (!res.ok) {
+    if (res.status === 404 || res.status === 501) throw codeErr('no-local-yt', 'Python 분석기를 사용할 수 없어요.');
+    let msg = 'Python 분석에 실패했어요.';
+    try { const j = await res.json(); if (j?.error) msg = j.error; } catch {}
+    throw codeErr('yt-dl-fail', msg);
+  }
+  onStage?.('analyzing');
+  const j = await res.json();
+  if (signal?.aborted) throw codeErr('aborted', '취소했어요.');
+  const env = {
+    rate: +j.rate || 200,
+    t0: +j.t0 || 0,
+    data: b64ToF32(j.dataB64),
+    melodyData: b64ToF32(j.melodyB64),
+    pitch: b64ToF32(j.pitchB64),
+  };
+  const a = analyzeEnvelope(env, +j.lengthSec || (env.data.length / env.rate));
+  const out = { bpm: a.bpm, firstBeat: a.firstBeat, confidence: a.confidence, candidates: a.candidates, lengthSec: +j.lengthSec || a.lengthSec, env, scanRate: 0, mode: 'python' };
+  onStage?.('done', out);
+  return out;
+}
+
 /** 파일 분석: {bpm, firstBeat, confidence, candidates, lengthSec} (+env 는 캐시에만) */
 export async function analyzeFile(file, { onProgress, signal } = {}) {
   onProgress?.(0.02);
@@ -371,31 +444,31 @@ export async function envelopeForFile(file, opts) {
  * getMediaTime 을 주면 그 영상 시각 기준 첫 박(firstBeat)도 계산한다.
  * 오류: Error.code = 'unsupported' | 'denied' | 'noaudio' | 'silent' | 'aborted'
  */
-async function requestDisplayAudioStream(md) {
+async function requestDisplayAudioStream(md, { simple = false } = {}) {
+  // 크롬은 getDisplayMedia 에 '방금 누른 클릭'이 필요하다. 한 번 실패한 뒤 자동으로 다시 부르면
+  // 클릭 효력이 이미 없어 창도 안 뜨고 바로 거부된다 → 자동 재시도는 옵션 오류(TypeError 등)일 때만.
   const rich = { video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, preferCurrentTab: true, selfBrowserSurface: 'include', systemAudio: 'include' };
-  const t0 = performance.now();
-  try {
-    return await md.getDisplayMedia(rich);
-  } catch (e) {
-    const dt = performance.now() - t0;
-    // 사용자가 직접 취소한 경우(창이 떴다가 닫힘)만 즉시 중단, 그 외(옵션 미지원/즉시 거부)는 기본 옵션으로 재시도
-    if ((e?.name === 'NotAllowedError' || e?.name === 'AbortError') && dt >= 300) {
+  const plain = { video: true, audio: true };
+  const fail = (e, dt) => {
+    console.warn('[analyze] getDisplayMedia', e?.name, e?.message || e, 'dt=', Math.round(dt));
+    if (e?.name === 'NotAllowedError' || e?.name === 'AbortError') {
+      if (dt < 300) throw codeErr('blocked', simple
+        ? '크롬이 화면 공유 창을 열지 않았어요. 크롬을 최신으로 업데이트하거나 새 창에서 해 보세요. 회사·학교 PC는 화면 공유가 막혀 있을 수 있어요. (PC에서는 게임실행.bat 으로 열면 공유 없이 분석해요)'
+        : '화면 공유 창이 열리지 않았어요. 아래 "다시 공유하기"를 눌러 주세요.');
       throw codeErr('denied', '화면 소리 공유를 하지 않았어요.');
     }
-    const t1 = performance.now();
-    try {
-      return await md.getDisplayMedia({ video: true, audio: true });
-    } catch (e2) {
-      const dt2 = performance.now() - t1;
-      console.warn('[analyze] getDisplayMedia', e2?.name, e2?.message || e2, 'dt=', Math.round(dt2));
-      if (e2?.name === 'NotAllowedError' || e2?.name === 'AbortError') {
-        if (dt2 < 250) throw codeErr('blocked', '브라우저에서 화면 공유가 차단되어 있어요. 주소창 왼쪽 아이콘(ⓘ)에서 권한을 확인하거나 크롬에서 시도해 주세요.');
-        throw codeErr('denied', '화면 소리 공유를 하지 않았어요.');
-      }
-      if (e2?.name === 'NotSupportedError') throw codeErr('unsupported', '이 브라우저는 화면 소리 공유를 지원하지 않아요. 두드리기로 재 주세요.');
-      if (e2?.name === 'NotFoundError') throw codeErr('noaudio', '공유할 수 있는 화면이나 소리를 찾지 못했어요.');
-      throw codeErr('denied', `화면 소리 공유를 시작하지 못했어요. (${e2?.name || '오류'})`);
-    }
+    if (e?.name === 'NotSupportedError') throw codeErr('unsupported', '이 브라우저는 화면 소리 공유를 지원하지 않아요. 두드리기로 재 주세요.');
+    if (e?.name === 'NotFoundError') throw codeErr('noaudio', '공유할 수 있는 화면이나 소리를 찾지 못했어요.');
+    throw codeErr('denied', `화면 소리 공유를 시작하지 못했어요. (${e?.name || '오류'})`);
+  };
+  const t0 = performance.now();
+  try {
+    return await md.getDisplayMedia(simple ? plain : rich);
+  } catch (e) {
+    const dt = performance.now() - t0;
+    if (simple || e?.name === 'NotAllowedError' || e?.name === 'AbortError' || e?.name === 'NotFoundError') fail(e, dt);
+    const t1 = performance.now(); // 옵션을 못 알아들은 경우(TypeError 등): 기본 옵션으로 한 번 더
+    try { return await md.getDisplayMedia(plain); } catch (e2) { fail(e2, performance.now() - t1); }
   }
 }
 
@@ -496,7 +569,7 @@ export class TapTempo {
  * stage: 'pick' → 'listening'({progress, mediaTime}) → 'analyzing' → 'done'
  * 반환: {bpm, firstBeat, confidence, candidates, lengthSec, env}  — env 는 영상 시각 기준({data, rate, t0:0, pitch})
  */
-export async function scanYouTubeAudio({ player, lengthSec = 0, rate = 2, onStage, signal } = {}) {
+export async function scanYouTubeAudio({ player, lengthSec = 0, rate = 2, onStage, signal, simpleShare = false } = {}) {
   const md = navigator.mediaDevices;
   if (!md || !md.getDisplayMedia) throw codeErr('unsupported', '이 브라우저는 화면 소리 공유를 지원하지 않아요. 두드리기로 재 주세요.');
   if (!player) throw codeErr('noplayer', '유튜브 플레이어가 아직 준비되지 않았어요.');
@@ -513,7 +586,7 @@ export async function scanYouTubeAudio({ player, lengthSec = 0, rate = 2, onStag
   onStage?.('pick');
   let stream;
   try {
-    stream = await requestDisplayAudioStream(md);
+    stream = await requestDisplayAudioStream(md, { simple: simpleShare });
   } catch (e) {
     try { ctx?.close(); } catch {}
     throw e;

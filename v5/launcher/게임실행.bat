@@ -55,6 +55,109 @@ $worker = {
       if ($path -eq '/__kbrg_alive') {
         $b = [System.Text.Encoding]::ASCII.GetBytes('kbrg5'); $res.ContentType = 'text/plain'
         $res.ContentLength64 = $b.Length; $res.OutputStream.Write($b, 0, $b.Length)
+      } elseif ($path -eq '/__yt_audio') {
+        $qs = $req.QueryString['id']
+        if (-not $qs -or $qs -notmatch '^[A-Za-z0-9_-]{11}$') {
+          $res.StatusCode = 400
+          $b = [System.Text.Encoding]::UTF8.GetBytes('{"error":"invalid-id"}'); $res.ContentType = 'application/json'
+          $res.ContentLength64 = $b.Length; $res.OutputStream.Write($b, 0, $b.Length)
+        } else {
+          $ytdlp = $null
+          $cmd = Get-Command 'yt-dlp' -ErrorAction SilentlyContinue
+          if ($cmd) { $ytdlp = $cmd.Source }
+          if (-not $ytdlp) {
+            $found = Get-ChildItem -Path "$env:LOCALAPPDATA\Programs\Python\Python*\Scripts\yt-dlp.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $ytdlp = $found.FullName }
+          }
+          if (-not $ytdlp) {
+            $res.StatusCode = 501
+            $b = [System.Text.Encoding]::UTF8.GetBytes('{"error":"no-ytdlp"}'); $res.ContentType = 'application/json'
+            $res.ContentLength64 = $b.Length; $res.OutputStream.Write($b, 0, $b.Length)
+          } else {
+            $cacheDir = [System.IO.Path]::GetTempPath()
+            $cached = Get-ChildItem -Path (Join-Path $cacheDir ("kbrg_yt_" + $qs + ".*")) -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.m4a','.webm','.mp3','.opus','.ogg' } | Select-Object -First 1
+            if (-not $cached) {
+              $outTpl = Join-Path $cacheDir ("kbrg_yt_" + $qs + ".%(ext)s")
+              $pinfo = New-Object System.Diagnostics.ProcessStartInfo
+              $pinfo.FileName = $ytdlp
+              $pinfo.Arguments = "-f `"bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio`" --no-playlist --no-part -o `"$outTpl`" `"https://www.youtube.com/watch?v=$qs`""
+              $pinfo.UseShellExecute = $false
+              $pinfo.CreateNoWindow = $true
+              $pinfo.RedirectStandardError = $true
+              $pinfo.RedirectStandardOutput = $true
+              $proc = [System.Diagnostics.Process]::Start($pinfo)
+              [void]$proc.WaitForExit(60000)
+              $cached = Get-ChildItem -Path (Join-Path $cacheDir ("kbrg_yt_" + $qs + ".*")) -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.m4a','.webm','.mp3','.opus','.ogg' } | Select-Object -First 1
+            }
+            if ($cached -and $cached.Length -gt 1024) {
+              $ab = [System.IO.File]::ReadAllBytes($cached.FullName)
+              $res.ContentType = if ($cached.Extension -eq '.webm') { 'audio/webm' } elseif ($cached.Extension -eq '.m4a') { 'audio/mp4' } else { 'application/octet-stream' }
+              $res.ContentLength64 = $ab.Length
+              $res.OutputStream.Write($ab, 0, $ab.Length)
+            } else {
+              $res.StatusCode = 502
+              $b = [System.Text.Encoding]::UTF8.GetBytes('{"error":"유튜브 오디오를 내려받지 못했어요."}'); $res.ContentType = 'application/json; charset=utf-8'
+              $res.ContentLength64 = $b.Length; $res.OutputStream.Write($b, 0, $b.Length)
+            }
+          }
+        }
+      } elseif ($path -eq '/__yt_analyze') {
+        $qs = $req.QueryString['id']
+        if (-not $qs -or $qs -notmatch '^[A-Za-z0-9_-]{11}$') {
+          $res.StatusCode = 400
+          $b = [System.Text.Encoding]::UTF8.GetBytes('{"error":"invalid-id"}'); $res.ContentType = 'application/json'
+          $res.ContentLength64 = $b.Length; $res.OutputStream.Write($b, 0, $b.Length)
+        } else {
+          $pyScript = @((Join-Path $Here 'analyze_audio.py'), (Join-Path (Split-Path -Parent $Here) 'launcher\analyze_audio.py')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          $pyExe = (Get-Command 'python' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+          if (-not $pyScript -or -not $pyExe) {
+            $res.StatusCode = 501
+            $b = [System.Text.Encoding]::UTF8.GetBytes('{"error":"no-python"}'); $res.ContentType = 'application/json'
+            $res.ContentLength64 = $b.Length; $res.OutputStream.Write($b, 0, $b.Length)
+          } else {
+            $cacheDir = [System.IO.Path]::GetTempPath()
+            $jsonCache = Join-Path $cacheDir ("kbrg_yt_" + $qs + "_py.json")
+            if (-not (Test-Path -LiteralPath $jsonCache)) {
+              $cached = Get-ChildItem -Path (Join-Path $cacheDir ("kbrg_yt_" + $qs + ".*")) -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.m4a','.webm','.mp3','.opus','.ogg' } | Select-Object -First 1
+              if (-not $cached) {
+                $ytdlp = (Get-Command 'yt-dlp' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+                if (-not $ytdlp) { $ytdlp = (Get-ChildItem -Path "$env:LOCALAPPDATA\Programs\Python\Python*\Scripts\yt-dlp.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName) }
+                if ($ytdlp) {
+                  $outTpl = Join-Path $cacheDir ("kbrg_yt_" + $qs + ".%(ext)s")
+                  $pinfo = New-Object System.Diagnostics.ProcessStartInfo
+                  $pinfo.FileName = $ytdlp
+                  $pinfo.Arguments = "-f `"bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio`" --no-playlist --no-part -o `"$outTpl`" `"https://www.youtube.com/watch?v=$qs`""
+                  $pinfo.UseShellExecute = $false; $pinfo.CreateNoWindow = $true
+                  $proc = [System.Diagnostics.Process]::Start($pinfo); [void]$proc.WaitForExit(60000)
+                  $cached = Get-ChildItem -Path (Join-Path $cacheDir ("kbrg_yt_" + $qs + ".*")) -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.m4a','.webm','.mp3','.opus','.ogg' } | Select-Object -First 1
+                }
+              }
+              if ($cached -and $cached.Length -gt 1024) {
+                $p2 = New-Object System.Diagnostics.ProcessStartInfo
+                $p2.FileName = $pyExe
+                $p2.Arguments = "`"$pyScript`" `"$($cached.FullName)`""
+                $p2.UseShellExecute = $false; $p2.CreateNoWindow = $true
+                $p2.RedirectStandardOutput = $true; $p2.RedirectStandardError = $true
+                $proc2 = [System.Diagnostics.Process]::Start($p2)
+                $jsonOut = $proc2.StandardOutput.ReadToEnd()
+                [void]$proc2.WaitForExit(60000)
+                if ($proc2.ExitCode -eq 0 -and $jsonOut.Length -gt 100) {
+                  [System.IO.File]::WriteAllText($jsonCache, $jsonOut, [System.Text.Encoding]::UTF8)
+                }
+              }
+            }
+            if (Test-Path -LiteralPath $jsonCache) {
+              $jb = [System.IO.File]::ReadAllBytes($jsonCache)
+              $res.ContentType = 'application/json; charset=utf-8'
+              $res.ContentLength64 = $jb.Length
+              $res.OutputStream.Write($jb, 0, $jb.Length)
+            } else {
+              $res.StatusCode = 502
+              $b = [System.Text.Encoding]::UTF8.GetBytes('{"error":"Python 멜로디 분석에 실패했어요."}'); $res.ContentType = 'application/json; charset=utf-8'
+              $res.ContentLength64 = $b.Length; $res.OutputStream.Write($b, 0, $b.Length)
+            }
+          }
+        }
       } elseif (($path -eq '/' -or $path -eq '/index.html' -or $path -eq '/game.html') -and ($req.HttpMethod -eq 'GET' -or $req.HttpMethod -eq 'HEAD')) {
         $res.ContentType = 'text/html; charset=utf-8'
         $res.ContentLength64 = $bytes.Length

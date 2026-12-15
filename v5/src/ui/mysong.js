@@ -271,7 +271,8 @@ export const mysongScreen = {
         const msg = h('p', { class: 'ui-method-msg', 'aria-live': 'polite' });
         const box = h('div', { class: 'ui-method-panel' });
         let ctl = null;
-        const run = async () => {
+        const run = async (opt = {}) => {
+          const shareOnly = opt.shareOnly === true; // 새 클릭으로 화면 공유만 다시
           ctl = new AbortController();
           box.replaceChildren(h('p', { class: 'ui-method-msg' }, '노래를 듣고 박자를 찾는 중이에요…'), bar,
             h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => ctl?.abort() }, '멈추기'));
@@ -298,7 +299,7 @@ export const mysongScreen = {
           box.replaceChildren(
             h('p', { class: 'ui-method-msg' }, ok ? `빠르기 ${Math.round(r.bpm)}을 찾았어요. ${confText(r.confidence)}` : '박자를 찾지 못했어요. 두드리기나 숫자 입력을 써 주세요.'),
             (ok && (r.confidence ?? 0) < 0.75 && candidates(r.candidates, W.bpm)) || '',
-            h('div', { class: 'ui-btn-row' }, h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: run }, icon('retry'), '다시 분석')));
+            h('div', { class: 'ui-btn-row' }, h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => run() }, icon('retry'), '다시 분석')));
         }
         methodBox.append(box, msg);
         if (W.analyzed) done(); else run();
@@ -308,7 +309,7 @@ export const mysongScreen = {
       // 유튜브: 로컬 실행기(/__yt_audio)가 있으면 직접 다운로드 분석, 없으면 2배속 화면 소리 공유
       function ytAutoPanel() {
         const box = h('div', { class: 'ui-method-panel' });
-        const isLocal = false; // 유튜브 음원 다운로드 분석은 쓰지 않음(유튜브 약관·저작권). 항상 재생 중 소리를 듣는 방식
+        const isLocal = /^(localhost|127\.0\.0\.1)$/i.test(location.hostname);
         if (!canShareScreenAudio() && !isLocal) {
           box.append(
             h('p', { class: 'ui-method-msg' }, '이 브라우저에서는 화면 소리 공유를 지원하지 않아요.'),
@@ -325,14 +326,35 @@ export const mysongScreen = {
         const intro = () => box.replaceChildren(
           h('p', { class: 'ui-method-msg' }, isLocal ? (mode === 'python' ? 'Python HPSS(방법 B)로 보컬·멜로디를 분리해 정밀 분석해요.' : '브라우저 내장 분석(방법 A)으로 멜로디와 박자를 바로 분석해요.') : '노래를 2배속으로 한 번 들으면서 빠르기와 멜로디를 찾아요.'),
           h('p', { class: 'ui-hint' }, isLocal ? (mode === 'python' ? '보통 10초 정도 걸려요. (설정에서 A/B 방식을 바꿀 수 있어요)' : '보통 3~5초 정도 걸려요. (설정에서 A/B 방식을 바꿀 수 있어요)') : '누르면 공유 창이 떠요. "이 탭"을 고르고 "탭 오디오 공유"를 켠 뒤 공유를 눌러 주세요.'),
-          h('button', { type: 'button', class: 'btn btn-primary', id: 'wizScan', onclick: run }, icon('music'), '자동 분석 시작'));
-        const run = async () => {
+          h('button', { type: 'button', class: 'btn btn-primary', id: 'wizScan', onclick: () => run() }, icon('music'), '자동 분석 시작'));
+        const run = async (opt = {}) => {
+          const shareOnly = opt.shareOnly === true; // 새 클릭으로 화면 공유만 다시
           ctl = new AbortController();
           const msg = h('p', { class: 'ui-method-msg', 'aria-live': 'polite' }, isLocal ? '유튜브 음원을 불러오는 중이에요…' : '공유 창에서 "이 탭"과 "탭 오디오 공유"를 골라 주세요.');
           box.replaceChildren(msg, bar, h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => ctl?.abort() }, '멈추기'));
           bar.firstChild.style.width = '8%';
           try {
             let r = null;
+            if (!shareOnly && isLocal && mode === 'python' && typeof Analyze.analyzeYouTubePython === 'function') {
+              try {
+                r = await Analyze.analyzeYouTubePython(W.videoId, { signal: ctl.signal, onStage: (st) => {
+                  if (st === 'downloading') { msg.textContent = 'Python HPSS로 멜로디 분리·분석 중… (약 10초)'; bar.firstChild.style.width = '40%'; }
+                  else if (st === 'analyzing') { msg.textContent = '멜로디 라인과 건반을 구성하는 중…'; bar.firstChild.style.width = '85%'; }
+                } });
+              } catch (e) {
+                if (e?.code !== 'no-local-yt') throw e;
+              }
+            }
+            if (!r && !shareOnly && isLocal && typeof Analyze.analyzeYouTubeServer === 'function') {
+              try {
+                r = await Analyze.analyzeYouTubeServer(W.videoId, { signal: ctl.signal, onStage: (st) => {
+                  if (st === 'downloading') { msg.textContent = '유튜브 음원을 내려받는 중…'; bar.firstChild.style.width = '30%'; }
+                  else if (st === 'analyzing') { msg.textContent = '음성을 분석해 멜로디와 박자를 짜는 중…'; bar.firstChild.style.width = '80%'; }
+                } });
+              } catch (e) {
+                if (e?.code !== 'no-local-yt') throw e;
+              }
+            }
             if (!r) {
               if (ytPlayerErr) {
                 box.replaceChildren(
@@ -342,10 +364,17 @@ export const mysongScreen = {
                     h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { W.method = 'num'; mseg.set('num'); renderMethod(); } }, '숫자 입력')));
                 return;
               }
-              if (!ytPlayerRef) { box.replaceChildren(h('p', { class: 'ui-method-msg' }, '유튜브 영상이 아직 준비 중이에요. 영상이 나온 뒤에 다시 눌러 주세요.'), h('button', { type: 'button', class: 'btn btn-sm', onclick: run }, icon('retry'), '다시')); return; }
+              if (!ytPlayerRef) { box.replaceChildren(h('p', { class: 'ui-method-msg' }, '유튜브 영상이 아직 준비 중이에요. 영상이 나온 뒤에 다시 눌러 주세요.'), h('button', { type: 'button', class: 'btn btn-sm', onclick: () => run() }, icon('retry'), '다시')); return; }
+              if (isLocal && !shareOnly) {
+                // 내려받기 분석을 기다리는 사이 클릭 효력이 사라져 공유 창이 안 뜨므로, 새로 눌러서 공유하게 함
+                box.replaceChildren(h('p', { class: 'ui-method-msg' }, '음원을 내려받지 못했어요. 대신 화면 소리 공유로 분석할 수 있어요.'),
+                  h('p', { class: 'ui-hint' }, '누르면 공유 창이 떠요. "이 탭"을 고르고 "탭 오디오 공유"를 켠 뒤 공유를 눌러 주세요.'),
+                  h('button', { type: 'button', class: 'btn btn-primary', onclick: () => run({ shareOnly: true }) }, icon('music'), '화면 소리 공유로 분석'));
+                return;
+              }
               msg.textContent = '공유 창에서 "이 탭"과 "탭 오디오 공유"를 골라 주세요.';
               bar.firstChild.style.width = '2%';
-              r = await Analyze.scanYouTubeAudio({ player: ytPlayerRef, lengthSec: W.lengthSec, rate: 2, signal: ctl.signal, onStage: (st, info) => {
+              r = await Analyze.scanYouTubeAudio({ player: ytPlayerRef, lengthSec: W.lengthSec, rate: 2, signal: ctl.signal, simpleShare: opt.simpleShare === true, onStage: (st, info) => {
                 if (st === 'starting') { msg.textContent = '유튜브 영상을 재생하는 중…'; }
                 else if (st === 'listening') { bar.firstChild.style.width = Math.max(2, Math.round((info.progress || 0) * 100)) + '%'; msg.textContent = `${info.rate || 2}배속으로 듣는 중… ${fmtTime(info.mediaTime || 0)} / ${fmtTime(info.duration || W.lengthSec || 0)}`; }
                 else if (st === 'analyzing') { msg.textContent = '멜로디와 박자를 정리하는 중…'; bar.firstChild.style.width = '100%'; }
@@ -361,7 +390,9 @@ export const mysongScreen = {
             if (!aborted) console.warn('[ui] scanYouTubeAudio', e);
             box.replaceChildren(h('p', { class: 'ui-method-msg' }, aborted ? '분석을 멈췄어요.' : (e?.message || '분석하지 못했어요.')),
               h('div', { class: 'ui-btn-row' },
-                h('button', { type: 'button', class: 'btn btn-sm', onclick: run }, icon('retry'), '다시 분석'),
+                e?.code === 'blocked' && !opt.simpleShare
+                  ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', onclick: () => run({ shareOnly: true, simpleShare: true }) }, icon('retry'), '다시 공유하기')
+                  : h('button', { type: 'button', class: 'btn btn-sm', onclick: () => run() }, icon('retry'), '다시 분석'),
                 h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { W.method = 'tap'; mseg.set('tap'); renderMethod(); } }, icon('hand'), '두드리기'),
                 h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { W.method = 'num'; mseg.set('num'); renderMethod(); } }, '숫자 입력')));
           } finally { ctl = null; }
@@ -371,7 +402,7 @@ export const mysongScreen = {
           box.replaceChildren(
             h('p', { class: 'ui-method-msg' }, ok ? `빠르기 ${Math.round(r.bpm)}을 찾았어요. 노트는 노래 멜로디에 맞춰 만들어요. ${confText(r.confidence)}` : '박자를 찾지 못했어요. 두드리기나 숫자 입력을 써 주세요.'),
             (ok && (r.confidence ?? 0) < 0.75 && candidates(r.candidates, W.bpm)) || '',
-            h('div', { class: 'ui-btn-row' }, h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: run }, icon('retry'), '다시 분석')));
+            h('div', { class: 'ui-btn-row' }, h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => run() }, icon('retry'), '다시 분석')));
         }
         methodBox.append(box);
         if (W.analyzed && W.analysis?.env) done(); else intro();
