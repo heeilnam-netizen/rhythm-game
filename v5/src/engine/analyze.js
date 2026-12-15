@@ -453,7 +453,7 @@ async function requestDisplayAudioStream(md, { simple = false } = {}) {
     console.warn('[analyze] getDisplayMedia', e?.name, e?.message || e, 'dt=', Math.round(dt));
     if (e?.name === 'NotAllowedError' || e?.name === 'AbortError') {
       if (dt < 300) throw codeErr('blocked', simple
-        ? '크롬이 화면 공유 창을 열지 않았어요. 크롬을 최신으로 업데이트하거나 새 창에서 해 보세요. 회사·학교 PC는 화면 공유가 막혀 있을 수 있어요. (PC에서는 게임실행.bat 으로 열면 공유 없이 분석해요)'
+        ? `브라우저(엣지·크롬)가 화면 공유 창을 열지 않았어요. 브라우저를 최신으로 업데이트하거나 새 창에서 해 보세요. 엣지 '키즈 모드'나 회사·학교 PC에서는 화면 공유가 막혀 있어요. PC에서는 게임실행.bat 으로 열면 공유 없이 분석해요. [${e?.name || '?'}: ${String(e?.message || '').slice(0, 60)}]`
         : '화면 공유 창이 열리지 않았어요. 아래 "다시 공유하기"를 눌러 주세요.');
       throw codeErr('denied', '화면 소리 공유를 하지 않았어요.');
     }
