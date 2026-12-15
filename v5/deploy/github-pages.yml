@@ -1,0 +1,45 @@
+# GitHub Pages 배포 워크플로 예시.
+# 쓰는 법: 이 파일을 저장소의 .github/workflows/pages.yml 로 복사하세요.
+# 저장소 Settings → Pages → Source 를 "GitHub Actions" 로 바꾸면 main 에 push 할 때마다 배포됩니다.
+name: Deploy to GitHub Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: v5/package-lock.json
+      - name: Build (dist/index.html 한 파일)
+        working-directory: v5
+        run: |
+          npm ci
+          node build.mjs
+          mkdir -p ../_site
+          cp dist/index.html ../_site/index.html
+          touch ../_site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,100 @@
+/* [소유: UI 팀] 디자인 토큰 + 공통 컴포넌트(.btn .card .modal* .toast*).
+   팀별 파일: 10-ui.css(UI), 20-engine.css(엔진), 30-online.css(온라인), 40-char.css(캐릭터)
+   테마는 하나: K팝 무대 느낌의 다크. 라이트 모드 없음. */
+:root{
+  color-scheme: dark;
+  /* 바탕 */
+  --bg-0:#06051a; --bg-1:#0d0b2b; --bg-2:#151240;
+  --surface:#18143f; --surface-2:#221c55; --surface-3:#2d2570;
+  --glass:rgba(24,20,63,.72);
+  --line:rgba(190,176,255,.16); --line-strong:rgba(190,176,255,.32);
+  /* 글자 */
+  --text:#f6f3ff; --text-dim:#c2bbe8; --text-mute:#8e86bf;
+  /* 무대 조명 색 */
+  --pink:#ff4fa3; --pink-2:#ff7cc0; --violet:#8f5bff; --cyan:#35e0ff; --gold:#ffd166; --mint:#3ee8a1;
+  --ok:#3ee8a1; --warn:#ffb547; --err:#ff5d73; --info:#35e0ff;
+  --grad-primary:linear-gradient(135deg,#ff4fa3 0%,#b04bff 55%,#7a5cff 100%);
+  --grad-stage:radial-gradient(1200px 600px at 15% -10%,rgba(255,79,163,.20),transparent 60%),radial-gradient(1000px 700px at 100% 0%,rgba(53,224,255,.14),transparent 60%),radial-gradient(900px 600px at 50% 120%,rgba(143,91,255,.25),transparent 65%),linear-gradient(180deg,#0d0b2b 0%,#06051a 100%);
+  /* 모양 */
+  --r-sm:10px; --r:16px; --r-lg:22px; --r-pill:999px;
+  --sh-1:0 6px 18px rgba(0,0,0,.35); --sh-2:0 18px 48px rgba(0,0,0,.5);
+  --glow-pink:0 0 0 1px rgba(255,79,163,.45),0 8px 28px rgba(255,79,163,.35);
+  --glow-cyan:0 0 0 1px rgba(53,224,255,.45),0 8px 28px rgba(53,224,255,.25);
+  /* 크기 */
+  --tap:48px; --gap:12px; --pad:16px;
+  --fs-xs:.78rem; --fs-sm:.9rem; --fs:1rem; --fs-lg:1.18rem; --fs-xl:1.5rem; --fs-2xl:clamp(1.6rem,4.5vw,2.3rem);
+  --font:"Pretendard","Pretendard Variable","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px); --safe-l:env(safe-area-inset-left,0px); --safe-r:env(safe-area-inset-right,0px);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+body{font-family:var(--font);font-size:16px;line-height:1.5;background:var(--bg-0);background-image:var(--grad-stage);background-attachment:fixed;color:var(--text);-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;text-size-adjust:100%;-webkit-text-size-adjust:100%;word-break:keep-all;overflow-wrap:anywhere}
+h1,h2,h3,h4,p{margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+img{max-width:100%}
+a{color:var(--cyan)}
+:focus-visible{outline:3px solid var(--cyan);outline-offset:2px;border-radius:6px}
+::selection{background:rgba(255,79,163,.45)}
+[hidden]{display:none!important}
+
+/* ── 셸 뼈대: 머리글 / 화면 / 탭 (배치는 10-ui.css) */
+#app{height:100vh;height:100dvh;min-height:0}
+#screenRoot{min-height:0;min-width:0;display:flex;flex-direction:column;position:relative}
+.screen{flex:1;min-height:0;display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+body.play-mode .screen{overflow:hidden}
+body.play-mode #shellHeader,body.play-mode #shellTabs{display:none!important}
+
+/* ── 버튼 */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:.45em;min-height:var(--tap);min-width:var(--tap);padding:.6em 1.15em;border-radius:14px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-weight:800;font-size:var(--fs);letter-spacing:-.01em;line-height:1.2;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation;transition:transform .08s ease,background-color .15s,box-shadow .15s,border-color .15s,opacity .15s;text-decoration:none;white-space:nowrap}
+.btn:hover{background:var(--surface-3);border-color:rgba(190,176,255,.5)}
+.btn:active{transform:translateY(1px) scale(.98)}
+.btn:disabled,.btn[aria-disabled=true]{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}
+.btn-primary{background:var(--grad-primary);border-color:transparent;color:#fff;box-shadow:0 8px 24px rgba(255,79,163,.32),inset 0 1px 0 rgba(255,255,255,.25)}
+.btn-primary:hover{background:var(--grad-primary);filter:brightness(1.08);border-color:transparent}
+.btn-ghost{background:transparent;border-color:var(--line-strong)}
+.btn-ghost:hover{background:rgba(255,255,255,.06)}
+.btn-danger{background:rgba(255,93,115,.16);border-color:rgba(255,93,115,.6);color:#ffd1d8}
+.btn-danger:hover{background:rgba(255,93,115,.28)}
+.btn-quiet{background:transparent;border-color:transparent;color:var(--text-dim)}
+.btn-quiet:hover{background:rgba(255,255,255,.06);color:var(--text)}
+.btn-lg{min-height:58px;padding:.7em 1.6em;font-size:var(--fs-lg);border-radius:18px}
+.btn-sm{min-height:44px;padding:.4em .9em;font-size:var(--fs-sm);border-radius:12px}
+.btn-block{display:flex;width:100%}
+.btn-icon{padding:0;width:var(--tap);height:var(--tap);border-radius:50%}
+
+/* ── 카드 */
+.card{background:linear-gradient(180deg,rgba(40,33,98,.78),rgba(24,20,63,.82));border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--pad);box-shadow:var(--sh-1);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+
+/* ── 모달 */
+#overlayRoot{position:relative;z-index:100}
+.modal-back{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:max(12px,var(--safe-t)) max(12px,var(--safe-r)) max(12px,var(--safe-b)) max(12px,var(--safe-l));background:rgba(5,4,20,.66);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);overflow-y:auto;overscroll-behavior:contain;animation:modal-fade .16s ease}
+.modal{position:relative;display:flex;flex-direction:column;width:min(100%,460px);max-height:calc(100dvh - 24px);margin:auto;background:linear-gradient(180deg,#261f5f,#18143f);border:1px solid var(--line-strong);border-radius:var(--r-lg);box-shadow:var(--sh-2),0 0 60px rgba(143,91,255,.25);animation:modal-pop .18s cubic-bezier(.2,.9,.3,1.2);outline:none}
+.modal-wide{width:min(100%,720px)}
+.modal-title{padding:20px 56px 6px 22px;font-size:var(--fs-lg);font-weight:900;letter-spacing:-.02em}
+.modal-body{padding:10px 22px 6px;overflow-y:auto;min-height:0;color:var(--text-dim);overscroll-behavior:contain}
+.modal-body>p{white-space:pre-line}
+.modal-title+.modal-body{padding-top:4px}
+.modal-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;padding:14px 22px 20px}
+.modal-actions .btn{flex:1 1 120px}
+.modal-actions.one .btn{flex:1 1 100%}
+.modal-x{position:absolute;top:6px;right:6px;width:44px;height:44px;border-radius:50%;border:0;background:transparent;color:var(--text-mute);font-size:18px;cursor:pointer}
+.modal-x:hover{background:rgba(255,255,255,.08);color:var(--text)}
+.modal-out{animation:modal-fade .16s ease reverse forwards}
+@keyframes modal-fade{from{opacity:0}to{opacity:1}}
+@keyframes modal-pop{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}
+@media (max-height:480px){.modal{max-height:calc(100dvh - 16px)}.modal-title{padding-top:14px}.modal-actions{padding:10px 22px 14px}}
+
+/* ── 토스트 (레이아웃을 밀지 않음) */
+#toastRoot{position:fixed;z-index:300;left:50%;top:calc(10px + var(--safe-t));transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;width:min(92vw,440px);pointer-events:none}
+.toast{pointer-events:auto;display:flex;align-items:center;gap:10px;max-width:100%;padding:11px 16px 11px 12px;border-radius:14px;background:rgba(30,25,78,.96);border:1px solid var(--line-strong);box-shadow:var(--sh-2);font-weight:700;font-size:var(--fs-sm);color:var(--text);cursor:pointer;animation:toast-in .22s cubic-bezier(.2,.9,.3,1.2)}
+.toast-icon{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:rgba(53,224,255,.18);color:var(--cyan);font-size:14px;font-weight:900}
+.toast-ok .toast-icon{background:rgba(62,232,161,.18);color:var(--ok)} .toast-ok{border-color:rgba(62,232,161,.45)}
+.toast-warn .toast-icon{background:rgba(255,181,71,.2);color:var(--warn)} .toast-warn{border-color:rgba(255,181,71,.5)}
+.toast-err .toast-icon{background:rgba(255,93,115,.2);color:var(--err)} .toast-err{border-color:rgba(255,93,115,.55)}
+.toast-out{animation:toast-out .2s ease forwards}
+.toast-bump{animation:toast-bump .25s ease}
+@keyframes toast-in{from{opacity:0;transform:translateY(-10px) scale(.96)}to{opacity:1;transform:none}}
+@keyframes toast-out{to{opacity:0;transform:translateY(-8px)}}
+@keyframes toast-bump{50%{transform:scale(1.04)}}
+
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}

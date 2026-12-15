@@ -1,0 +1,230 @@
+[
+ {
+  "dev": "desk",
+  "name": "welcome 첫 화면",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "44px welcome",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "가로넘침 welcome",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "빈 이름 오류가 입력칸 바로 아래·화면 안",
+  "ok": true,
+  "info": "{\"gap\":6,\"top\":292.8125,\"vh\":768,\"text\":\"이름을 적어 주세요.\"}"
+ },
+ {
+  "dev": "desk",
+  "name": "아이디 만들고 home",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "44px home",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "가로넘침 home",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "44px songs",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "가로넘침 songs",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "곡 누르면 확인 창",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "Esc로 창 닫힘",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "배경 클릭으로 창 닫힘",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "포커스가 창 안에 갇힘",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "플레이 모드에서 셸 숨김",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "플레이 중 뒤로 → 그만둘까요 확인",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "결과 화면",
+  "ok": false,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "44px result",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "가로넘침 result",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "desk",
+  "name": "스크립트 진행",
+  "ok": false,
+  "info": "page.evaluate: TypeError: Cannot read properties of null (reading 'getBoundingClientRect')"
+ },
+ {
+  "dev": "mport",
+  "name": "welcome 첫 화면",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "44px welcome",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "가로넘침 welcome",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "빈 이름 오류가 입력칸 바로 아래·화면 안",
+  "ok": true,
+  "info": "{\"gap\":6,\"top\":417.015625,\"vh\":664,\"text\":\"이름을 적어 주세요.\"}"
+ },
+ {
+  "dev": "mport",
+  "name": "아이디 만들고 home",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "44px home",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "가로넘침 home",
+  "ok": false,
+  "info": "ch-beam 399"
+ },
+ {
+  "dev": "mport",
+  "name": "44px songs",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "가로넘침 songs",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "곡 누르면 확인 창",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "Esc로 창 닫힘",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "배경 클릭으로 창 닫힘",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "포커스가 창 안에 갇힘",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "플레이 모드에서 셸 숨김",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "플레이 중 뒤로 → 그만둘까요 확인",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "결과 화면",
+  "ok": false,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "44px result",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "가로넘침 result",
+  "ok": true,
+  "info": ""
+ },
+ {
+  "dev": "mport",
+  "name": "스크립트 진행",
+  "ok": false,
+  "info": "page.evaluate: TypeError: Cannot read properties of null (reading 'getBoundingClientRect')"
+ }
+]

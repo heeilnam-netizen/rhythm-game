@@ -1,0 +1,22 @@
+const L = require('./lib.cjs');
+(async () => {
+  const H = await L.client('아빠'), K = await L.client('딸', { phone: true, skewMs: -45000 });
+  await L.open(H); await L.ensureProfile(H); await L.toOnline(H);
+  await H.page.click('.on-create-btn');
+  await H.page.waitForSelector('.on-code');
+  const code = (await H.page.textContent('.on-code')).replace('-', '');
+  console.log('code', code);
+  await L.open(K, '#room=' + code); await L.ensureProfile(K);
+  await L.W(300); await L.toOnline(K, code);
+  console.log('K screen', await K.page.evaluate(() => window.__online.current()?.name));
+  await K.page.click('.on-join-btn');
+  const t0 = Date.now();
+  await H.page.waitForSelector('.on-approve-modal', { timeout: 30000 });
+  console.log('approval after', Date.now() - t0);
+  await L.shot(H, 'smoke_approve');
+  await H.page.click('.on-approve-modal .btn-primary');
+  await L.W(2500);
+  console.log(await L.st(H), await L.st(K));
+  console.log(H.logs, K.logs);
+  await L.close();
+})().catch((e) => { console.error(e); process.exit(1); });

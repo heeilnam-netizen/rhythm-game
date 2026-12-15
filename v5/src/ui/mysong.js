@@ -1,0 +1,502 @@
+// [소유: UI 팀] 'mysong' — 내 노래 3단계 마법사(UI-08/17/18/19).
+//  ① 노래: 파일 또는 유튜브 링크(하나만 선택)  ② 빠르기: 자동 분석/두드리기/숫자/화면 소리 공유  ③ 확인·시작
+// 엔진 팀 analyze.js·youtube.js 함수를 사용. 마법사 상태는 결과 화면에서 돌아와도 유지됨.
+import { h } from '../core/dom.js';
+import { go, toast } from '../core/router.js';
+import * as Analyze from '../engine/analyze.js';
+import * as YT from '../engine/youtube.js';
+import { profile, getSettings, seg, page, fmtTime, isFileProtocol, canShareScreenAudio, isTouch, pref } from './common.js';
+import { playOptions } from './songs.js';
+import { icon } from './icons.js';
+
+const BPM_MIN = 40; const BPM_MAX = 300;
+const FILE_ACCEPT = 'audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.flac,.mp4,.webm,.mov,.m4v';
+const fresh = () => ({ step: 1, source: null, file: null, fileUrl: '', isVideo: false, title: '', lengthSec: 0, videoId: '', ytUrl: '', ytState: 'idle', bpm: null, firstBeat: 0, method: null, analysis: null, analyzed: false, bpmFrom: '' });
+let W = fresh();
+
+function resetAll() { if (W.fileUrl) { try { URL.revokeObjectURL(W.fileUrl); } catch {} } W = fresh(); }
+const validBpm = (v) => Number.isFinite(+v) && +v >= BPM_MIN && +v <= BPM_MAX;
+const roundBpm = (v) => Math.round(+v * 10) / 10;
+const stripExt = (n) => String(n || '').replace(/\.[^.]+$/, '').slice(0, 40);
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('timeout'), { code: 'timeout' })), ms))]);
+
+function probeDuration(url, isVideo) {
+  return new Promise((res) => {
+    const m = document.createElement(isVideo ? 'video' : 'audio');
+    m.preload = 'metadata'; m.muted = true;
+    const done = (v) => { m.removeAttribute('src'); try { m.load(); } catch {} res(v); };
+    m.onloadedmetadata = () => done(Number.isFinite(m.duration) ? m.duration : 0);
+    m.onerror = () => done(-1);
+    setTimeout(() => done(0), 8000);
+    m.src = url;
+  });
+}
+
+export const mysongScreen = {
+  tab: 'play',
+  mount(el, params = {}) {
+    if (!profile()) { go('profiles', {}, { replace: true }); return; }
+    if (params.reset) resetAll();
+    const disposers = new Set();
+    const onUnmount = (fn) => { disposers.add(fn); return fn; };
+    let stepDisposers = [];
+    const body = h('div', { class: 'ui-wiz-body' });
+    const steps = h('ol', { class: 'ui-wiz-steps', 'aria-label': '단계' });
+    const head = page({ title: '내 노래로 하기', backTo: () => go('home'), backLabel: '처음', cls: 'ui-mysong' }, steps, body);
+    el.append(head);
+
+    function renderSteps() {
+      const names = ['노래', '빠르기', '시작'];
+      steps.replaceChildren(...names.map((n, i) => h('li', { class: 'ui-wiz-step' + (W.step === i + 1 ? ' on' : '') + (W.step > i + 1 ? ' done' : ''), 'aria-current': W.step === i + 1 ? 'step' : null },
+        h('span', { class: 'ui-wiz-dot' }, W.step > i + 1 ? icon('check') : String(i + 1)), h('span', { class: 'ui-wiz-name' }, n))));
+    }
+    function show(step) {
+      stepDisposers.forEach((f) => { try { f(); } catch {} }); stepDisposers = [];
+      W.step = step; renderSteps(); body.replaceChildren();
+      if (step === 1) step1(); else if (step === 2) step2(); else step3();
+      el.scrollTop = 0;
+    }
+    const stepOff = (fn) => stepDisposers.push(fn);
+
+    // ───────────── ① 노래 고르기
+    function step1() {
+      const panel = h('div', { class: 'ui-src-panel' });
+      const next = h('button', { type: 'button', class: 'btn btn-primary btn-lg', id: 'wizNext1' }, '다음', icon('next'));
+      const ready = () => (W.source === 'file' && W.file) || (W.source === 'youtube' && W.videoId && W.lengthSec > 0 && W.ytState === 'ok');
+      const upd = () => { next.disabled = !ready(); };
+      const tiles = h('div', { class: 'ui-src-tiles', role: 'radiogroup', 'aria-label': '노래 가져오기' },
+        srcTile('file', 'file', '내 파일', '음악·영상 파일'),
+        srcTile('youtube', 'youtube', '유튜브 링크', '링크를 붙여 넣어요'));
+      function srcTile(id, ico, title, sub) {
+        const b = h('button', { type: 'button', role: 'radio', class: 'ui-src-tile', 'aria-checked': String(W.source === id), 'data-src': id },
+          h('span', { class: 'ui-src-ico' }, icon(ico)), h('b', null, title), h('small', null, sub));
+        b.addEventListener('click', () => { if (W.source !== id) { W.source = id; W.bpm = null; W.analysis = null; W.analyzed = false; W.method = null; W.firstBeat = 0; } tiles.querySelectorAll('.ui-src-tile').forEach((t) => t.setAttribute('aria-checked', String(t.dataset.src === id))); renderPanel(); });
+        return b;
+      }
+      function renderPanel() {
+        panel.replaceChildren();
+        if (W.source === 'file') filePanel(); else if (W.source === 'youtube') ytPanel();
+        else panel.append(h('p', { class: 'ui-hint ui-center-text' }, '어디서 노래를 가져올까요?'));
+        upd();
+      }
+
+      function titleField() {
+        const inp = h('input', { class: 'ui-input', id: 'wizTitle', type: 'text', maxlength: '40', value: W.title, placeholder: '노래 이름', autocomplete: 'off' });
+        inp.addEventListener('input', () => { W.title = inp.value; });
+        return h('div', { class: 'ui-field' }, h('label', { class: 'ui-label-sm', for: 'wizTitle' }, '노래 이름'), inp);
+      }
+
+      function filePanel() {
+        const input = h('input', { type: 'file', accept: FILE_ACCEPT, hidden: true, id: 'wizFile' });
+        const err = h('p', { class: 'ui-err', role: 'alert' });
+        input.addEventListener('change', () => { if (input.files?.[0]) setFile(input.files[0]); input.value = ''; });
+        const drop = h('label', { class: 'ui-drop', for: 'wizFile', tabindex: '0' },
+          h('span', { class: 'ui-drop-ico' }, icon('file')),
+          h('b', null, W.file ? '다른 파일 고르기' : '파일 고르기'),
+          h('small', null, isTouch() ? 'mp3 · m4a · mp4 등' : '여기로 끌어 놓아도 돼요 · mp3 · m4a · mp4 등'));
+        drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+        drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('is-over'); });
+        drop.addEventListener('dragleave', () => drop.classList.remove('is-over'));
+        drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('is-over'); const f = e.dataTransfer?.files?.[0]; if (f) setFile(f); });
+
+        async function setFile(f) {
+          const okType = /^(audio|video)\//.test(f.type) || /\.(mp3|wav|m4a|aac|ogg|oga|flac|mp4|webm|mov|m4v)$/i.test(f.name);
+          if (!okType) { err.textContent = '음악이나 영상 파일만 쓸 수 있어요.'; return; }
+          err.textContent = '';
+          if (W.fileUrl) { try { URL.revokeObjectURL(W.fileUrl); } catch {} }
+          Object.assign(W, { file: f, fileUrl: URL.createObjectURL(f), isVideo: /^video\//.test(f.type) || /\.(mp4|webm|mov|m4v)$/i.test(f.name), title: stripExt(f.name), lengthSec: 0, bpm: null, analysis: null, analyzed: false, method: null, firstBeat: 0 });
+          renderPanel();
+          const d = await probeDuration(W.fileUrl, W.isVideo);
+          if (W.file !== f) return;
+          if (d === -1) { err.textContent = '이 파일은 재생할 수 없어요. 다른 파일을 골라 주세요.'; W.file = null; renderPanel(); panel.querySelector('.ui-err').textContent = '이 파일은 재생할 수 없어요. 다른 파일을 골라 주세요.'; return; }
+          if (d > 0) { W.lengthSec = d; const lb = panel.querySelector('.ui-src-len'); if (lb) lb.textContent = fmtTime(d); }
+        }
+
+        panel.append(drop, input, err);
+        if (W.file) {
+          panel.append(h('div', { class: 'ui-src-card' },
+            h('span', { class: 'ui-src-card-ico' }, icon(W.isVideo ? 'monitor' : 'music')),
+            h('div', { class: 'ui-src-card-text' }, h('b', null, W.file.name), h('small', null, (W.file.size / 1048576).toFixed(1) + 'MB · ', h('span', { class: 'ui-src-len' }, W.lengthSec ? fmtTime(W.lengthSec) : '길이 확인 중…')))),
+          titleField(),
+          h('p', { class: 'ui-hint' }, '파일은 이 기기 안에서만 써요. 어디에도 올라가지 않아요.'));
+        }
+      }
+
+      function ytPanel() {
+        const url = h('input', { class: 'ui-input', id: 'wizYt', type: 'url', inputmode: 'url', autocomplete: 'off', placeholder: 'https://youtu.be/…', value: W.ytUrl, 'aria-describedby': 'wizYtErr' });
+        const load = h('button', { type: 'button', class: 'btn btn-primary', id: 'wizYtLoad' }, '불러오기');
+        const err = h('p', { class: 'ui-err', id: 'wizYtErr', role: 'alert' });
+        const card = h('div', { class: 'ui-yt-card-wrap' });
+        url.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doLoad(); } });
+        url.addEventListener('input', () => { err.textContent = ''; url.classList.remove('is-err'); });
+        load.addEventListener('click', doLoad);
+
+        async function doLoad() {
+          const v = url.value.trim();
+          W.ytUrl = v;
+          const id = v ? YT.parseYouTubeId?.(v) : null;
+          if (!id) { err.textContent = v ? '유튜브 링크가 맞는지 확인해 주세요.' : '유튜브 링크를 붙여 넣어 주세요.'; url.classList.add('is-err'); url.focus(); return; }
+          if (id !== W.videoId) Object.assign(W, { bpm: null, analysis: null, analyzed: false, method: null, firstBeat: 0, title: '', lengthSec: 0 });
+          W.videoId = id; W.ytState = 'loading'; renderCard(); upd();
+          load.disabled = true;
+          let info = null;
+          try { info = typeof YT.getVideoInfo === 'function' ? await withTimeout(YT.getVideoInfo(id), 9000) : null; } catch (e) { info = null; }
+          load.disabled = false;
+          if (W.videoId !== id) return;
+          if (info?.title && !W.title) W.title = String(info.title).slice(0, 40);
+          if (info?.lengthSec > 0) W.lengthSec = Math.round(info.lengthSec);
+          if (!W.title) W.title = '유튜브 노래';
+          W.ytState = 'ok'; renderCard(); upd();
+        }
+
+        function renderCard() {
+          card.replaceChildren();
+          if (!W.videoId) return;
+          if (W.ytState === 'loading') { card.append(h('div', { class: 'ui-src-card' }, h('span', { class: 'ui-spinner', 'aria-hidden': 'true' }), h('b', null, '영상 정보를 불러오는 중이에요…'))); return; }
+          const thumb = h('img', { class: 'ui-yt-thumb', alt: '', loading: 'lazy', src: `https://i.ytimg.com/vi/${W.videoId}/mqdefault.jpg` });
+          thumb.addEventListener('error', () => thumb.replaceWith(h('span', { class: 'ui-yt-thumb ui-yt-thumb-ph' }, icon('youtube'))));
+          card.append(h('div', { class: 'ui-src-card ui-yt-card' }, thumb,
+            h('div', { class: 'ui-src-card-text' }, h('b', null, W.title || '유튜브 노래'), h('small', null, W.lengthSec ? '길이 ' + fmtTime(W.lengthSec) : '길이를 알려 주세요'))));
+          card.append(titleField());
+          // 길이를 못 알아냈거나 고치고 싶을 때 직접 입력
+          const mm = h('input', { class: 'ui-input ui-input-num', id: 'wizLenM', type: 'number', inputmode: 'numeric', min: '0', max: '59', value: W.lengthSec ? String(Math.floor(W.lengthSec / 60)) : '', placeholder: '3', 'aria-label': '분' });
+          const ss = h('input', { class: 'ui-input ui-input-num', id: 'wizLenS', type: 'number', inputmode: 'numeric', min: '0', max: '59', value: W.lengthSec ? String(W.lengthSec % 60) : '', placeholder: '30', 'aria-label': '초' });
+          const lenErr = h('p', { class: 'ui-err', role: 'alert' });
+          const apply = () => {
+            const sec = (+mm.value || 0) * 60 + (+ss.value || 0);
+            if (sec >= 10 && sec <= 3600) { W.lengthSec = sec; lenErr.textContent = ''; } else { W.lengthSec = 0; lenErr.textContent = (mm.value || ss.value) ? '10초에서 60분 사이로 적어 주세요.' : ''; }
+            const sm = card.querySelector('.ui-yt-card small'); if (sm) sm.textContent = W.lengthSec ? '길이 ' + fmtTime(W.lengthSec) : '길이를 알려 주세요';
+            upd();
+          };
+          mm.addEventListener('input', apply); ss.addEventListener('input', apply);
+          const lenRow = h('div', { class: 'ui-field' },
+            h('label', { class: 'ui-label-sm', for: 'wizLenM' }, '노래 길이'),
+            h('div', { class: 'ui-len-row' }, mm, h('span', null, '분'), ss, h('span', null, '초')),
+            lenErr);
+          if (W.lengthSec) card.append(h('details', { class: 'ui-adv' }, h('summary', null, '길이 고치기'), lenRow));
+          else card.append(h('p', { class: 'ui-hint ui-warn-text' }, '영상 길이를 못 알아냈어요. 직접 적어 주세요.'), lenRow);
+        }
+
+        if (isFileProtocol()) panel.append(h('p', { class: 'ui-note-line', id: 'wizFileProto' }, icon('info'), '유튜브는 웹 주소로 열어야 해요.'));
+        panel.append(
+          h('div', { class: 'ui-field' }, h('label', { class: 'ui-label-sm', for: 'wizYt' }, '유튜브 링크'), h('div', { class: 'ui-input-row' }, url, load), err),
+          card);
+        renderCard();
+      }
+
+      next.addEventListener('click', () => { if (ready()) { if (!W.title.trim()) W.title = W.source === 'file' ? stripExt(W.file?.name) : '유튜브 노래'; show(2); } });
+      body.append(h('section', { class: 'card ui-wiz-card' }, h('h2', { class: 'ui-wiz-h' }, '어떤 노래로 할까요?'), tiles, panel),
+        h('div', { class: 'ui-sticky-cta ui-wiz-nav' }, W.source ? h('button', { type: 'button', class: 'btn btn-ghost btn-lg', onclick: () => { resetAll(); show(1); } }, '처음부터') : h('span'), next));
+      renderPanel();
+    }
+
+    // ───────────── ② 빠르기
+    function step2() {
+      const isFile = W.source === 'file';
+      if (!W.method) W.method = 'auto';
+      let ytPlayerRef = null;
+      const bpmBig = h('div', { class: 'ui-bpm-big', 'aria-live': 'polite' });
+      const methodBox = h('div', { class: 'ui-method-box' });
+      const next = h('button', { type: 'button', class: 'btn btn-primary btn-lg', id: 'wizNext2' }, '다음', icon('next'));
+      const setBpm = (v, from, extra = {}) => {
+        if (v == null || !validBpm(v)) return;
+        W.bpm = roundBpm(v); W.bpmFrom = from; Object.assign(W, extra); renderBig();
+      };
+      function renderBig() {
+        bpmBig.replaceChildren(h('small', null, '빠르기(BPM)'), h('b', null, W.bpm ? String(Math.round(W.bpm)) : '?'), h('span', null, W.bpm ? ({ auto: '자동 분석', tap: '두드리기', num: '숫자 입력', share: '화면 소리 공유' }[W.bpmFrom] || '') : '아직 몰라요'));
+        next.disabled = !validBpm(W.bpm);
+      }
+
+      // 미리 듣기
+      const preview = h('div', { class: 'ui-preview' });
+      if (isFile) {
+        const m = h(W.isVideo ? 'video' : 'audio', { class: W.isVideo ? 'ui-preview-video' : 'ui-preview-audio', controls: true, preload: 'metadata', playsinline: true, src: W.fileUrl });
+        preview.append(m);
+        stepOff(() => { try { m.pause(); } catch {} });
+      } else {
+        const box = h('div', { class: 'ui-yt-box' }, h('div', { id: 'wizYtPlayer' }));
+        const hint = h('p', { class: 'ui-hint' });
+        preview.append(box, hint);
+        let player = null; let dead = false;
+        stepOff(() => { dead = true; try { player?.destroy?.(); } catch {} });
+        (async () => {
+          try {
+            player = await withTimeout(YT.createPlayer(box.firstChild, W.videoId, { vars: { controls: 1 } }), 15000);
+            if (dead) { try { player.destroy(); } catch {} return; }
+            ytPlayerRef = player;
+          } catch (e) {
+            if (dead) return;
+            box.replaceChildren(h('div', { class: 'ui-yt-off' }, icon('youtube'), h('span', null, e?.code === 153 || isFileProtocol() ? '이렇게 열면 유튜브가 안 나와요.' : '미리 듣기를 불러오지 못했어요.')));
+            hint.textContent = e?.code === 153 || isFileProtocol() ? '게임실행.bat으로 열거나 웹 주소로 열어 주세요.' : (e?.message || '인터넷 연결을 확인해 주세요. 빠르기는 숫자로 적어도 돼요.');
+          }
+        })();
+      }
+
+      const methods = [
+        { value: 'auto', label: '자동 분석' },
+        { value: 'tap', label: '두드리기' },
+        { value: 'num', label: '숫자 입력' },
+        { value: 'share', label: '화면 소리 공유' },
+      ].filter(Boolean);
+      const mseg = seg({ label: '빠르기 재는 방법', value: W.method, options: methods, onChange: (v) => { W.method = v; renderMethod(); }, cls: 'ui-seg-wrap' });
+
+      let methodOff = null;
+      function renderMethod() {
+        try { methodOff?.(); } catch {} methodOff = null;
+        methodBox.replaceChildren();
+        if (W.method === 'auto') methodOff = autoPanel();
+        else if (W.method === 'tap') methodOff = tapPanel();
+        else if (W.method === 'num') methodOff = numPanel();
+        else methodOff = sharePanel();
+      }
+      stepOff(() => { try { methodOff?.(); } catch {} });
+
+      function confText(c) {
+        if (c == null) return '';
+        if (c >= 0.7) return '거의 확실해요.';
+        if (c >= 0.4) return '맞는지 들어 보고 확인해 주세요.';
+        return '잘 모르겠어요. 두드리기로 확인해 보세요.';
+      }
+      function candidates(list, cur) {
+        const uniq = [...new Set((list || []).map((x) => Math.round(+x)).filter((x) => validBpm(x)))].slice(0, 4);
+        if (uniq.length < 2) return null;
+        return h('div', { class: 'ui-cands' }, h('small', null, '다른 후보'), uniq.map((b) => h('button', { type: 'button', class: 'ui-chip ui-chip-btn' + (Math.round(cur) === b ? ' on' : ''), onclick: (e) => { setBpm(b, W.bpmFrom || 'auto'); e.currentTarget.parentElement.querySelectorAll('.ui-chip-btn').forEach((c) => c.classList.toggle('on', c === e.currentTarget)); } }, String(b))));
+      }
+
+      function autoPanel() {
+        if (!isFile) return ytAutoPanel();
+        const bar = h('div', { class: 'ui-progress' }, h('i'));
+        const msg = h('p', { class: 'ui-method-msg', 'aria-live': 'polite' });
+        const box = h('div', { class: 'ui-method-panel' });
+        let ctl = null;
+        const run = async () => {
+          ctl = new AbortController();
+          box.replaceChildren(h('p', { class: 'ui-method-msg' }, '노래를 듣고 박자를 찾는 중이에요…'), bar,
+            h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => ctl?.abort() }, '멈추기'));
+          bar.firstChild.style.width = '3%';
+          try {
+            if (typeof Analyze.analyzeFile !== 'function') throw new Error('no analyze');
+            const r = await Analyze.analyzeFile(W.file, { signal: ctl.signal, onProgress: (p) => { bar.firstChild.style.width = Math.max(3, Math.min(100, (+p || 0) * 100)) + '%'; } });
+            if (ctl.signal.aborted) throw Object.assign(new Error('abort'), { name: 'AbortError' });
+            W.analysis = r; W.analyzed = true;
+            if (r?.lengthSec > 0) W.lengthSec = r.lengthSec;
+            if (validBpm(r?.bpm)) setBpm(r.bpm, 'auto', { firstBeat: +r.firstBeat || 0 });
+            done();
+          } catch (e) {
+            const aborted = e?.name === 'AbortError' || ctl?.signal.aborted;
+            if (!aborted) console.warn('[ui] analyzeFile', e);
+            box.replaceChildren(h('p', { class: 'ui-method-msg' }, aborted ? '분석을 멈췄어요.' : '박자를 찾지 못했어요. 두드리기나 숫자 입력을 써 주세요.'),
+              h('div', { class: 'ui-btn-row' }, h('button', { type: 'button', class: 'btn btn-sm', onclick: run }, icon('retry'), '다시 분석'),
+                h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { W.method = 'tap'; mseg.set('tap'); renderMethod(); } }, icon('hand'), '두드리기')));
+          } finally { ctl = null; }
+        };
+        function done() {
+          const r = W.analysis || {};
+          const ok = validBpm(r.bpm);
+          box.replaceChildren(
+            h('p', { class: 'ui-method-msg' }, ok ? `빠르기 ${Math.round(r.bpm)}을 찾았어요. ${confText(r.confidence)}` : '박자를 찾지 못했어요. 두드리기나 숫자 입력을 써 주세요.'),
+            (ok && candidates(r.candidates, W.bpm)) || '',
+            h('div', { class: 'ui-btn-row' }, h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: run }, icon('retry'), '다시 분석')));
+        }
+        methodBox.append(box, msg);
+        if (W.analyzed) done(); else run();
+        return () => { try { ctl?.abort(); } catch {} };
+      }
+
+      // 유튜브: 곡 전체를 2배속으로 한 번 들으며(화면 소리 공유) 빠르기·멜로디를 분석
+      function ytAutoPanel() {
+        const box = h('div', { class: 'ui-method-panel' });
+        const bar = h('div', { class: 'ui-progress' }, h('i'));
+        let ctl = null;
+        const intro = () => box.replaceChildren(
+          h('p', { class: 'ui-method-msg' }, '노래를 2배속으로 한 번 들으면서 빠르기와 멜로디를 찾아요.'),
+          h('p', { class: 'ui-hint' }, '누르면 공유 창이 떠요. "이 탭"을 고르고 "탭 오디오 공유"를 켠 뒤 공유를 눌러 주세요.'),
+          h('button', { type: 'button', class: 'btn btn-primary', id: 'wizScan', onclick: run }, icon('music'), '자동 분석 시작'));
+        const run = async () => {
+          if (!ytPlayerRef) { box.replaceChildren(h('p', { class: 'ui-method-msg' }, '유튜브 영상이 나온 다음에 다시 눌러 주세요.'), h('button', { type: 'button', class: 'btn btn-sm', onclick: run }, icon('retry'), '다시')); return; }
+          ctl = new AbortController();
+          const msg = h('p', { class: 'ui-method-msg', 'aria-live': 'polite' }, '공유 창에서 "이 탭"과 "탭 오디오 공유"를 골라 주세요.');
+          box.replaceChildren(msg, bar, h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => ctl?.abort() }, '멈추기'));
+          bar.firstChild.style.width = '2%';
+          try {
+            const r = await Analyze.scanYouTubeAudio({ player: ytPlayerRef, lengthSec: W.lengthSec, rate: 2, signal: ctl.signal, onStage: (st, info) => {
+              if (st === 'listening') { bar.firstChild.style.width = Math.max(2, Math.round((info.progress || 0) * 100)) + '%'; msg.textContent = `2배속으로 듣는 중… ${fmtTime(info.mediaTime || 0)} / ${fmtTime(W.lengthSec || 0)}`; }
+              else if (st === 'analyzing') { msg.textContent = '멜로디와 박자를 정리하는 중…'; bar.firstChild.style.width = '100%'; }
+            } });
+            W.analysis = r; W.analyzed = true;
+            if (validBpm(r.bpm)) setBpm(r.bpm, 'auto', { firstBeat: +r.firstBeat || 0 });
+            done();
+          } catch (e) {
+            const aborted = e?.code === 'aborted' || ctl?.signal.aborted;
+            box.replaceChildren(h('p', { class: 'ui-method-msg' }, aborted ? '분석을 멈췄어요.' : (e?.message || '분석하지 못했어요.')),
+              h('div', { class: 'ui-btn-row' }, h('button', { type: 'button', class: 'btn btn-sm', onclick: run }, icon('retry'), '다시 분석'),
+                h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { W.method = 'tap'; mseg.set('tap'); renderMethod(); } }, icon('hand'), '두드리기')));
+          } finally { ctl = null; }
+        };
+        function done() {
+          const r = W.analysis || {}; const ok = validBpm(r.bpm);
+          box.replaceChildren(
+            h('p', { class: 'ui-method-msg' }, ok ? `빠르기 ${Math.round(r.bpm)}을 찾았어요. 노트는 노래 멜로디에 맞춰 만들어요. ${confText(r.confidence)}` : '박자를 찾지 못했어요. 두드리기나 숫자 입력을 써 주세요.'),
+            (ok && candidates(r.candidates, W.bpm)) || '',
+            h('div', { class: 'ui-btn-row' }, h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: run }, icon('retry'), '다시 분석')));
+        }
+        methodBox.append(box);
+        if (W.analyzed && W.analysis?.env) done(); else intro();
+        return () => { try { ctl?.abort(); } catch {} };
+      }
+
+      function tapPanel() {
+        const TT = Analyze.TapTempo;
+        const tt = typeof TT === 'function' ? new TT() : null;
+        let times = []; let count = 0;
+        const label = h('span', { class: 'ui-tap-main' }, '여기를 두드려요');
+        const subl = h('span', { class: 'ui-tap-sub' }, '노래 박자에 맞춰 4번 이상');
+        const pad = h('button', { type: 'button', class: 'ui-tap-pad', id: 'wizTap', 'aria-label': '박자에 맞춰 두드리기' }, icon('hand', 'ui-tap-ico'), label, subl);
+        const tap = () => {
+          const t = performance.now();
+          if (times.length && t - times[times.length - 1] > 2500) { times = []; count = 0; try { tt?.reset(); } catch {} }
+          times.push(t); if (times.length > 12) times.shift(); count++;
+          let r = null; try { r = tt?.tap(t) || null; } catch {}
+          let bpm = r?.bpm;
+          if (!validBpm(bpm) && times.length >= 2) { // 엔진 값이 없으면 간이 계산
+            const iv = times.slice(1).map((x, i) => x - times[i]).sort((a, b) => a - b);
+            bpm = 60000 / iv[Math.floor(iv.length / 2)];
+          }
+          pad.classList.remove('hit'); void pad.offsetWidth; pad.classList.add('hit');
+          label.textContent = count + '번';
+          if (validBpm(bpm) && count >= 2) { subl.textContent = '빠르기 ' + Math.round(bpm) + (count < 4 ? ' · 조금 더!' : ''); if (count >= 3) setBpm(bpm, 'tap'); }
+          else subl.textContent = '계속 두드려요';
+        };
+        pad.addEventListener('pointerdown', (e) => { if (e.button > 0) return; e.preventDefault(); tap(); });
+        pad.addEventListener('click', (e) => { if (e.detail === 0) tap(); }); // 키보드(Enter/Space)
+        const reset = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { times = []; count = 0; try { tt?.reset(); } catch {} label.textContent = '여기를 두드려요'; subl.textContent = '노래 박자에 맞춰 4번 이상'; } }, icon('retry'), '다시');
+        methodBox.append(h('div', { class: 'ui-method-panel' }, h('p', { class: 'ui-method-msg' }, '위에서 노래를 틀고, 박자에 맞춰 두드려요.'), pad, reset));
+        return () => {};
+      }
+
+      function numPanel() {
+        const inp = h('input', { class: 'ui-input ui-input-num ui-input-lg', id: 'wizBpm', type: 'number', inputmode: 'decimal', min: String(BPM_MIN), max: String(BPM_MAX), step: '1', value: W.bpm ? String(Math.round(W.bpm)) : '', placeholder: '120', 'aria-describedby': 'wizBpmErr' });
+        const err = h('p', { class: 'ui-err', id: 'wizBpmErr', role: 'alert' });
+        const apply = () => {
+          const v = +inp.value;
+          if (!inp.value) { err.textContent = ''; return; }
+          if (validBpm(v)) { err.textContent = ''; inp.classList.remove('is-err'); setBpm(v, 'num'); }
+          else { err.textContent = `${BPM_MIN}에서 ${BPM_MAX} 사이 숫자를 적어 주세요.`; inp.classList.add('is-err'); }
+        };
+        const bump = (d) => { inp.value = String(Math.min(BPM_MAX, Math.max(BPM_MIN, Math.round((+inp.value || W.bpm || 120) + d)))); apply(); };
+        inp.addEventListener('input', apply);
+        methodBox.append(h('div', { class: 'ui-method-panel' },
+          h('label', { class: 'ui-method-msg', for: 'wizBpm' }, '빠르기(BPM)를 알면 적어 주세요.'),
+          h('div', { class: 'ui-num-row' },
+            h('button', { type: 'button', class: 'btn btn-ghost btn-icon', 'aria-label': '1 줄이기', onclick: () => bump(-1) }, icon('minus')),
+            inp,
+            h('button', { type: 'button', class: 'btn btn-ghost btn-icon', 'aria-label': '1 늘리기', onclick: () => bump(1) }, icon('plus'))),
+          err));
+        return () => {};
+      }
+
+      function sharePanel() {
+        const panel = h('div', { class: 'ui-method-panel' });
+        methodBox.append(panel);
+        if (!canShareScreenAudio()) {
+          panel.append(h('p', { class: 'ui-method-msg' }, '이 기기에서는 안 돼요.'), h('p', { class: 'ui-hint' }, '컴퓨터의 크롬·엣지에서 할 수 있어요. 여기서는 두드리기를 써 주세요.'));
+          return () => {};
+        }
+        let ctl = null; let timer = 0;
+        const start = h('button', { type: 'button', class: 'btn btn-primary', id: 'wizShare' }, icon('monitor'), '측정 시작');
+        const bar = h('div', { class: 'ui-progress' }, h('i'));
+        const msg = h('p', { class: 'ui-method-msg', 'aria-live': 'polite' });
+        const intro = () => panel.replaceChildren(
+          h('ol', { class: 'ui-howto' },
+            h('li', null, '위에서 노래를 틀어요.'),
+            h('li', null, '‘측정 시작’을 누르고 이 화면을 골라요.'),
+            h('li', null, '‘오디오 공유’를 꼭 켜요.')),
+          start, msg);
+        const SEC = 20;
+        start.addEventListener('click', async () => {
+          ctl = new AbortController(); start.disabled = true;
+          panel.replaceChildren(h('p', { class: 'ui-method-msg' }, '공유 창에서 이 화면과 ‘오디오 공유’를 골라 주세요.'), bar,
+            h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => ctl?.abort() }, '멈추기'));
+          let t0 = 0;
+          const onStage = (st) => {
+            const s = typeof st === 'string' ? st : (st?.stage || st?.name || '');
+            const p = panel.querySelector('.ui-method-msg');
+            if (/listen|record|capture|measur/i.test(s)) {
+              if (p) p.textContent = '소리를 듣는 중이에요…';
+              if (!t0) { t0 = performance.now(); timer = setInterval(() => { bar.firstChild.style.width = Math.min(100, (performance.now() - t0) / (SEC * 10)) + '%'; }, 200); }
+            } else if (/analy/i.test(s)) { if (p) p.textContent = '박자를 찾는 중이에요…'; }
+          };
+          try {
+            if (typeof Analyze.measureTabAudio !== 'function') throw new Error('no api');
+            const r = await Analyze.measureTabAudio({ onStage, signal: ctl.signal, seconds: SEC });
+            clearInterval(timer);
+            if (validBpm(r?.bpm)) {
+              setBpm(r.bpm, 'share');
+              panel.replaceChildren(h('p', { class: 'ui-method-msg' }, `빠르기 ${Math.round(r.bpm)}을 찾았어요. ${confText(r.confidence)}`), candidates(r.candidates, W.bpm) || '', h('div', { class: 'ui-btn-row' }, start));
+            } else { panel.replaceChildren(h('p', { class: 'ui-method-msg' }, '박자를 찾지 못했어요. 노래가 나오는지 확인해 주세요.'), h('div', { class: 'ui-btn-row' }, start)); }
+          } catch (e) {
+            clearInterval(timer);
+            const n = e?.name || e?.code || '';
+            const text = /Abort/i.test(n) || ctl?.signal.aborted ? '측정을 멈췄어요.'
+              : /NotAllowed|denied|cancel/i.test(n + (e?.message || '')) ? '공유를 취소했어요. 다시 해 보세요.'
+              : /audio|track/i.test(n + (e?.message || '')) ? '소리가 안 들어왔어요. ‘오디오 공유’를 켜 주세요.'
+              : '측정하지 못했어요. 두드리기를 써 주세요.';
+            panel.replaceChildren(h('p', { class: 'ui-method-msg' }, text), h('div', { class: 'ui-btn-row' }, start));
+          } finally { start.disabled = false; ctl = null; }
+        });
+        intro();
+        return () => { clearInterval(timer); try { ctl?.abort(); } catch {} };
+      }
+
+      const fb = h('input', { class: 'ui-input ui-input-num', id: 'wizFirst', type: 'number', inputmode: 'decimal', step: '0.01', min: '0', max: '60', value: String(+W.firstBeat || 0) });
+      fb.addEventListener('input', () => { const v = +fb.value; if (Number.isFinite(v) && v >= 0 && v <= 60) W.firstBeat = v; });
+
+      next.addEventListener('click', () => { if (validBpm(W.bpm)) show(3); });
+      body.append(
+        h('section', { class: 'card ui-wiz-card' },
+          h('div', { class: 'ui-bpm-head' }, h('h2', { class: 'ui-wiz-h' }, '얼마나 빠른 노래예요?'), bpmBig),
+          preview, mseg, methodBox,
+          h('details', { class: 'ui-adv' }, h('summary', null, '고급: 첫 박자 위치'),
+            h('div', { class: 'ui-field' }, h('label', { class: 'ui-label-sm', for: 'wizFirst' }, '첫 박자가 나오는 시간(초)'), fb,
+              h('p', { class: 'ui-hint' }, '노트가 박자보다 늦거나 빠르면 고쳐요.')))),
+        h('div', { class: 'ui-sticky-cta ui-wiz-nav' }, h('button', { type: 'button', class: 'btn btn-ghost btn-lg', onclick: () => show(1) }, icon('back'), '이전'), next));
+      renderBig(); renderMethod();
+    }
+
+    // ───────────── ③ 확인·시작
+    function step3() {
+      const s = getSettings();
+      void s;
+      const opts = playOptions({});
+      const start = h('button', { type: 'button', class: 'btn btn-primary btn-lg', id: 'wizStart' }, icon('play'), '시작!');
+      start.addEventListener('click', () => {
+        const difficulty = opts.getDifficulty() || pref('difficulty', 'normal');
+        const title = (W.title || '').trim() || (W.source === 'file' ? stripExt(W.file?.name) : '유튜브 노래');
+        const song = W.source === 'file'
+          ? { type: 'file', file: W.file, isVideo: W.isVideo, title, bpm: W.bpm, firstBeat: +W.firstBeat || 0, lengthSec: W.lengthSec || 0, key: `file:${W.file.name}:${W.file.size}` }
+          : { type: 'youtube', videoId: W.videoId, title, bpm: W.bpm, firstBeat: +W.firstBeat || 0, lengthSec: W.lengthSec, env: W.analysis?.env || null };
+        if (song.type === 'file' && !song.file) { toast('파일을 다시 골라 주세요.', { kind: 'warn' }); show(1); return; }
+        go('play', { song, difficulty, from: 'mysong' });
+      });
+      body.append(
+        h('section', { class: 'card ui-wiz-card ui-sum' },
+          h('div', { class: 'ui-sum-art' }, icon(W.source === 'file' ? (W.isVideo ? 'monitor' : 'music') : 'youtube')),
+          h('div', { class: 'ui-sum-text' },
+            h('h2', { class: 'ui-sum-title' }, W.title || '내 노래'),
+            h('p', { class: 'ui-sum-meta' },
+              h('span', { class: 'ui-chip' }, W.source === 'file' ? '내 파일' : '유튜브'),
+              h('span', { class: 'ui-chip' }, '빠르기 ' + Math.round(W.bpm)),
+              W.lengthSec ? h('span', { class: 'ui-chip' }, icon('clock'), fmtTime(W.lengthSec)) : null),
+            W.source === 'youtube' ? h('p', { class: 'ui-hint' }, '광고가 나오면 끝날 때까지 기다려 주세요.') : null)),
+        opts,
+        h('div', { class: 'ui-sticky-cta ui-wiz-nav' }, h('button', { type: 'button', class: 'btn btn-ghost btn-lg', onclick: () => show(2) }, icon('back'), '이전'), start));
+    }
+
+    // 상태가 덜 갖춰졌으면 알맞은 단계로
+    let st = W.step || 1;
+    if (st >= 2 && !((W.source === 'file' && W.file) || (W.source === 'youtube' && W.videoId && W.lengthSec))) st = 1;
+    if (st === 3 && !validBpm(W.bpm)) st = 2;
+    show(st);
+    return () => { stepDisposers.forEach((f) => { try { f(); } catch {} }); disposers.forEach((f) => { try { f(); } catch {} }); };
+  },
+};

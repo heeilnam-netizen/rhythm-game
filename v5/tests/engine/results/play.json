@@ -1,0 +1,76 @@
+[
+ {
+  "name": "하이퍼 어려움 7K 자동 PERFECT = 1,000,000 · onFinish 1번",
+  "ok": true,
+  "info": {
+   "score": 1000000,
+   "counts": {
+    "perfect": 369,
+    "great": 0,
+    "good": 0,
+    "miss": 0,
+    "break": 0,
+    "empty": 0
+   },
+   "totalNotes": 369,
+   "onFinish": 1,
+   "inputErrP95ms": "4.15",
+   "errs": []
+  }
+ },
+ {
+  "name": "판정 경계(±45/90/145, 경계 근처 ±5ms)",
+  "ok": false,
+  "info": {
+   "notes": 176,
+   "mismatch": 2,
+   "detail": {
+    "-20:miss": 1,
+    "-95:great": 1
+   }
+  }
+ },
+ {
+  "name": "롱노트 일찍 떼기 → BREAK 집계, 결과 반영",
+  "ok": true,
+  "info": {
+   "break": 15,
+   "counts": {
+    "perfect": 76,
+    "great": 52,
+    "good": 62,
+    "miss": 15,
+    "break": 15,
+    "empty": 12
+   },
+   "acc": 62.36,
+   "rank": "D"
+  }
+ },
+ {
+  "name": "빈 타격 이벤트",
+  "ok": true,
+  "info": {
+   "empty": 12
+  }
+ },
+ {
+  "name": "일시정지(Esc 2초)·재개 후에도 전부 PERFECT",
+  "ok": true,
+  "info": {
+   "score": 1000000,
+   "counts": {
+    "perfect": 120,
+    "great": 0,
+    "good": 0,
+    "miss": 0,
+    "break": 0,
+    "empty": 0
+   },
+   "totalNotes": 120,
+   "onFinish": 1,
+   "inputErrP95ms": "2.53",
+   "errs": []
+  }
+ }
+]
