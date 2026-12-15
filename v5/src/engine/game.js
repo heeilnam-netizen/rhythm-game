@@ -325,9 +325,9 @@ class Game {
     if (this.destroyed) { try { player.destroy(); } catch {} return; }
     this.yt = player;
     try { player.setVolume(Math.round(clamp(this.settings.volume, 0, 1) * 100)); } catch {}
-    this.ytClock = new YouTubeClock(player, { latency: this.outputLatency() });
+    this.ytClock = new YouTubeClock(player, { latency: 0 }); // 유튜브 currentTime 은 이미 들리는 시각(우리 AudioContext 지연과 무관). 빼면 노트가 늦게 보임
     this.clock = { now: () => -5, sample() {}, pause() {} };
-    this.showOverlay('yt', { text: '시작을 누르면 영상이 재생돼요.', button: '시작', onClick: () => this.ytStart() });
+    this.showOverlay('yt', { text: '시작을 누르면 영상이 재생돼요. 박자가 어긋나 보이면 플레이 중 [ ] 키로 맞출 수 있어요.', button: '시작', onClick: () => this.ytStart() });
   }
   ytStart() {
     if (!this.yt) return;
@@ -394,7 +394,23 @@ class Game {
   // ---------------- 시간 ----------------
   offsetSec() { return (this.settings.audioOffsetMs || 0) / 1000; }
   /** 들린 곡 시각(오프셋 적용). p 는 performance.now() 기준 ms(이벤트 timeStamp) */
-  songTime(p = performance.now()) { return this.clock ? this.clock.now(p) - this.offsetSec() : -10; }
+  songTime(p = performance.now()) { return this.clock ? this.clock.now(p) - this.offsetSec() + this.ytAdjSec() : -10; }
+  ytAdjKey() { return this.song?.type === 'youtube' && this.song.videoId ? 'sb5:ytadj:' + this.song.videoId : null; }
+  ytAdjSec() {
+    if (this._ytAdj == null) { const k = this.ytAdjKey(); let v = 0; try { v = k ? Number(localStorage.getItem(k)) || 0 : 0; } catch {} this._ytAdj = Math.max(-300, Math.min(300, v)); }
+    return this._ytAdj / 1000;
+  }
+  /** 플레이 중 [ ] 키: 이 영상만 노트 박자를 10ms씩 당기기/미루기(+ = 노트가 더 일찍 옴) */
+  nudgeYt(d) {
+    const k = this.ytAdjKey(); if (!k) return;
+    this._ytAdj = Math.max(-300, Math.min(300, Math.round((this.ytAdjSec() * 1000 + d) / 5) * 5));
+    try { localStorage.setItem(k, String(this._ytAdj)); } catch {}
+    const el = this.judgeEl; if (el) {
+      el.className = 'en-judge en-j-great';
+      el.replaceChildren(h('small', null, `박자 ${this._ytAdj > 0 ? '+' : ''}${this._ytAdj}ms ${this._ytAdj > 0 ? '노트 당김' : this._ytAdj < 0 ? '노트 미룸' : ''}`));
+      clearTimeout(this.judgeHide); this.judgeHide = setTimeout(() => { el.className = 'en-judge en-j-fade'; }, 1200);
+    }
+  }
   eventTime(e) {
     const P = performance.now(); let ts = e && e.timeStamp;
     if (!(ts > 0) || ts > P + 5 || P - ts > 1000) ts = P; // timeStamp 가 이상하면 지금 시각
@@ -412,6 +428,9 @@ class Game {
         if (!this.allowPause) { this.confirmQuit(); return; }
         if (this.phase === 'paused') this.resume(); else this.pause();
         return;
+      }
+      if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && this.ytAdjKey()) {
+        e.preventDefault(); this.nudgeYt(e.code === 'BracketRight' ? 10 : -10); return;
       }
       const lane = this.map.findIndex(([c]) => c === e.code);
       if (lane < 0) return;
@@ -556,7 +575,12 @@ class Game {
     // 기분
     try { const m = this.mood.tick(P) || this.mood.mood; if (m && m !== this.curMood) { this.curMood = m; this.avatar?.setMood?.(m); } } catch {}
     if (this.hudDirty) this.updateHud();
-    if (draw) this.draw(P, t + (this.settings.visualOffsetMs || 0) / 1000);
+    if (draw) {
+      const dt = this._lastP ? P - this._lastP : 16.7; this._lastP = P;
+      if (dt > 4 && dt < 50) this._frameMs = this._frameMs ? this._frameMs * 0.95 + dt * 0.05 : dt;
+      const lead = Math.min(25, this._frameMs || 16.7) / 1000; // 그린 화면은 약 한 프레임 뒤에 보임
+      this.draw(P, t + lead + (this.settings.visualOffsetMs || 0) / 1000);
+    }
   }
   updateCount(t) {
     if (this.ovMode !== 'count') return;
