@@ -6,6 +6,7 @@
 import { packEnv, unpackEnv } from './analyze.js';
 import { storage } from '../core/storage.js';
 import { applyChartConfig, setLocalChartConfig } from './chartconfig.js';
+import { PUBLIC_URL } from '../online/code.js';
 
 const DB_NAME = 'sb5-yt-library';
 const STORE = 'songs';
@@ -118,21 +119,42 @@ function mergeLists(...lists) {
   return [...byId.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
+// ── 지운 곡 표시(tombstone): { videoId: 지운 시각 }. 그 시각보다 오래된 사본은 어디서 와도 숨김.
+//    다시 분석해서 추가하면(updatedAt 이 더 새것) 다시 보임.
+const TOMB_KEY = 'yt-deleted';
+function localTombs() { const t = storage.get(TOMB_KEY, {}); return t && typeof t === 'object' ? t : {}; }
+function mergeTombs(...maps) {
+  const out = {};
+  for (const m of maps) if (m && typeof m === 'object') for (const [k, v] of Object.entries(m)) if (/^[A-Za-z0-9_-]{11}$/.test(k) && +v > (out[k] || 0)) out[k] = +v;
+  return out;
+}
+function dropDeleted(list, tombs) { return list.filter((e) => !(tombs[e.videoId] >= (e.updatedAt || 0))); }
+function onlineLibUrl() {
+  // PC 실행기(localhost)에서도 온라인에 올라간 최신 목록을 같이 읽음
+  if (typeof location === 'undefined' || !/^(localhost|127\.0\.0\.1)$/i.test(location.hostname)) return null;
+  return (PUBLIC_URL || '').replace(/\/?$/, '/') + 'yt-library.json';
+}
+
 export async function loadYtLibrary() {
   const isHttp = typeof location !== 'undefined' && /^https?:$/.test(location.protocol);
   const auth = isAdmin() ? getGhAuth() : null;
-  const [idbList, localData, staticData, ghData] = await Promise.all([
+  const onUrl = isHttp && PUBLIC_URL ? onlineLibUrl() : null;
+  const [idbList, localData, staticData, ghData, onlineData] = await Promise.all([
     idbGetAll(),
     isHttp ? fetchJsonSafe(`${localApiBase()}/__yt_library`) : Promise.resolve(null),
     isHttp && !staticCache ? fetchJsonSafe('./yt-library.json', {}, 2000).then((d) => { staticCache = d || { songs: [] }; return staticCache; }) : Promise.resolve(staticCache),
     auth?.token && auth?.repo ? fetchGhLibrary(auth).catch(() => null) : Promise.resolve(null),
+    onUrl ? fetchJsonSafe(onUrl, { cache: 'no-cache' }, 2500) : Promise.resolve(null),
   ]);
   const localSongs = Array.isArray(localData) ? localData : (localData?.songs || []);
   const staticSongs = Array.isArray(staticData) ? staticData : (staticData?.songs || []);
   const ghSongs = ghData?.songs || [];
   if (ghData?.config) applyChartConfig(ghData.config);
   if (staticData?.config) applyChartConfig(staticData.config);
-  return mergeLists(staticSongs, ghSongs, idbList, localSongs);
+  const tombs = mergeTombs(localTombs(), staticData?.deleted, ghData?.deleted, onlineData?.deleted, localData?.deleted);
+  storage.set(TOMB_KEY, tombs);
+  for (const e of idbList) if (tombs[e.videoId] >= (e.updatedAt || 0)) idbDelete(e.videoId);
+  return dropDeleted(mergeLists(staticSongs, ghSongs, onlineData?.songs || [], idbList, localSongs), tombs);
 }
 
 export async function saveYtSong(song) {
@@ -166,6 +188,8 @@ export async function saveYtSong(song) {
 
 export async function deleteYtSong(videoId) {
   if (!videoId) return false;
+  storage.set(TOMB_KEY, mergeTombs(localTombs(), { [videoId]: Date.now() }));
+  if (staticCache?.songs) staticCache = { ...staticCache, songs: staticCache.songs.filter((x) => x.videoId !== videoId) };
   await idbDelete(videoId);
   if (typeof location !== 'undefined' && /^https?:$/.test(location.protocol)) {
     await fetchJsonSafe(`${localApiBase()}/__yt_library?id=${encodeURIComponent(videoId)}`, {
@@ -175,8 +199,8 @@ export async function deleteYtSong(videoId) {
   const auth = getGhAuth();
   if (isAdmin() && auth.autoUpload !== false) {
     try {
-      const all = (await loadYtLibrary()).filter((s) => s.videoId !== videoId);
-      await pushGhLibrary(all, `Remove ${videoId}`, true);
+      const all = await loadYtLibrary();
+      await pushGhLibrary(all, `Remove ${videoId}`);
     } catch {}
   }
   return true;
@@ -308,7 +332,7 @@ export async function fetchGhLibrary(auth = getGhAuth()) {
   const f = await getGhFile(auth, 'yt-library.json');
   let parsed = {};
   try { if (f.text) parsed = JSON.parse(f.text); } catch {}
-  return { sha: f.sha, songs: Array.isArray(parsed.songs) ? parsed.songs : [], config: parsed.config || null };
+  return { sha: f.sha, songs: Array.isArray(parsed.songs) ? parsed.songs : [], config: parsed.config || null, deleted: parsed.deleted || null };
 }
 
 function newerConfig(a, b) {
@@ -334,9 +358,11 @@ export async function pushGhLibrary(songsList = null, message = 'Update yt-libra
   const localSongs = songsList || await loadYtLibrary();
   const finalSongs = replace ? mergeLists(localSongs) : mergeLists(remote.songs, localSongs);
   const config = newerConfig(remote.config, storage.get('chart-config', null));
-  await putGhFile(auth, 'yt-library.json', JSON.stringify(config ? { config, songs: finalSongs } : { songs: finalSongs }), message, remote.sha);
-  staticCache = { songs: finalSongs };
-  return { ok: true, count: finalSongs.length };
+  const deleted = mergeTombs(remote.deleted, localTombs());
+  const songs = dropDeleted(finalSongs, deleted);
+  await putGhFile(auth, 'yt-library.json', JSON.stringify({ ...(config ? { config } : {}), deleted, songs }), message, remote.sha);
+  staticCache = { songs, deleted };
+  return { ok: true, count: songs.length };
 }
 
 function buildStamp(html) {
