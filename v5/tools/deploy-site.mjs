@@ -48,7 +48,8 @@ if (gameChanged) {
 
 step('5. 소스 → 사이트 v5/ (바뀐 파일만)');
 const skip = (f) => /^(docs\/|dist\/|CLAUDE\.md$|\.gitignore$|deploy\/rhythm-game-pc\.zip$)/.test(f) || /^tests\/.*results?\.json$/.test(f); // 시험 결과 파일은 올리지 않음
-const files = run('git', ['-c', 'core.quotepath=false', 'ls-files', '-z']).split('\0').filter((f) => f && !skip(f));
+// 아직 커밋 안 한 새 파일도 포함(--others, .gitignore 된 것은 제외)
+const files = run('git', ['-c', 'core.quotepath=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard']).split('\0').filter((f) => f && !skip(f));;
 let n = 0;
 for (const f of files) { const a = path.join(P, f), b = path.join(S, 'v5', f); if (fs.existsSync(a) && !same(a, b)) { copy(a, b); console.log('  ' + f); n++; } }
 if (!same(myLib, path.join(S, 'v5', 'deploy', 'yt-library.json'))) { copy(myLib, path.join(S, 'v5', 'deploy', 'yt-library.json')); console.log('  deploy/yt-library.json'); n++; }
