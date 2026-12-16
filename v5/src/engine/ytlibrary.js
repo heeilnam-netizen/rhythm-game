@@ -122,6 +122,22 @@ function mergeLists(...lists) {
 // ── 지운 곡 표시(tombstone): { videoId: 지운 시각 }. 그 시각보다 오래된 사본은 어디서 와도 숨김.
 //    다시 분석해서 추가하면(updatedAt 이 더 새것) 다시 보임.
 const TOMB_KEY = 'yt-deleted';
+const REMOTE_TOMB_KEY = 'yt-deleted-remote';   // 관리자가 모두의 목록에서 지운 곡
+const HIDE_KEY = 'yt-hidden';                  // 관리자 아닌 사람이 이 기기에서만 숨긴 곡
+function hiddenMap() { const t = storage.get(HIDE_KEY, {}); return t && typeof t === 'object' ? t : {}; }
+function remoteTombs() { const t = storage.get(REMOTE_TOMB_KEY, {}); return t && typeof t === 'object' ? t : {}; }
+/** 이 기기에서만 숨긴 곡 id 목록 (예전 방식으로 숨긴 것 포함: 관리자 삭제 기록에 없는 것) */
+export function hiddenSongIds() {
+  const rt = remoteTombs(); const ids = new Set(Object.keys(hiddenMap()));
+  if (!isAdmin()) for (const id of Object.keys(localTombs())) if (!rt[id]) ids.add(id);
+  return [...ids];
+}
+/** 숨긴 곡 다시 보이기(관리자가 지운 곡은 그대로 지워진 채) */
+export function restoreHiddenSongs() {
+  storage.set(HIDE_KEY, {});
+  if (!isAdmin()) storage.set(TOMB_KEY, { ...remoteTombs() });
+  staticCache = null;
+}
 function localTombs() { const t = storage.get(TOMB_KEY, {}); return t && typeof t === 'object' ? t : {}; }
 function mergeTombs(...maps) {
   const out = {};
@@ -151,10 +167,13 @@ export async function loadYtLibrary() {
   const ghSongs = ghData?.songs || [];
   if (ghData?.config) applyChartConfig(ghData.config);
   if (staticData?.config) applyChartConfig(staticData.config);
-  const tombs = mergeTombs(localTombs(), staticData?.deleted, ghData?.deleted, onlineData?.deleted, localData?.deleted);
+  const rt = mergeTombs(remoteTombs(), staticData?.deleted, ghData?.deleted, onlineData?.deleted, localData?.deleted);
+  storage.set(REMOTE_TOMB_KEY, rt);
+  const tombs = mergeTombs(localTombs(), rt);
   storage.set(TOMB_KEY, tombs);
   for (const e of idbList) if (tombs[e.videoId] >= (e.updatedAt || 0)) idbDelete(e.videoId);
-  return dropDeleted(mergeLists(staticSongs, ghSongs, onlineData?.songs || [], idbList, localSongs), tombs);
+  const hidden = hiddenMap();
+  return dropDeleted(mergeLists(staticSongs, ghSongs, onlineData?.songs || [], idbList, localSongs), tombs).filter((e) => !hidden[e.videoId]);
 }
 
 export async function saveYtSong(song) {
@@ -188,6 +207,8 @@ export async function saveYtSong(song) {
 
 export async function deleteYtSong(videoId) {
   if (!videoId) return false;
+  // 관리자가 아니면 모두의 목록은 못 지움 → 이 기기에서만 숨김(다시 보이기 가능)
+  if (!isAdmin()) { storage.set(HIDE_KEY, { ...hiddenMap(), [videoId]: Date.now() }); return { shared: false }; }
   storage.set(TOMB_KEY, mergeTombs(localTombs(), { [videoId]: Date.now() }));
   if (staticCache?.songs) staticCache = { ...staticCache, songs: staticCache.songs.filter((x) => x.videoId !== videoId) };
   await idbDelete(videoId);
@@ -203,7 +224,7 @@ export async function deleteYtSong(videoId) {
       await pushGhLibrary(all, `Remove ${videoId}`);
     } catch {}
   }
-  return true;
+  return { shared: true };
 }
 
 export function unpackYtSongEnv(entry) {

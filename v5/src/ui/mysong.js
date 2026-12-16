@@ -188,7 +188,9 @@ export const mysongScreen = {
       const savedWrap = h('section', { class: 'card ui-wiz-card ui-yt-saved', hidden: true });
       async function renderSavedList() {
         const list = await YtLib.loadYtLibrary();
-        if (!list.length) { savedWrap.hidden = true; savedWrap.replaceChildren(); return; }
+        const hiddenN = YtLib.hiddenSongIds().length;
+        const restoreBtn = hiddenN ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { YtLib.restoreHiddenSongs(); toast('숨긴 곡을 다시 보이게 했어요.'); renderSavedList(); } }, `숨긴 곡 ${hiddenN}개 다시 보이기`) : null;
+        if (!list.length && !hiddenN) { savedWrap.hidden = true; savedWrap.replaceChildren(); return; }
         savedWrap.hidden = false;
         const rows = list.map((it) => {
           const thumb = h('img', { class: 'ui-yt-thumb', alt: '', loading: 'lazy', src: `https://i.ytimg.com/vi/${it.videoId}/mqdefault.jpg` });
@@ -206,10 +208,11 @@ export const mysongScreen = {
             });
             show(3);
           });
-          const delBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': '삭제' }, '삭제');
+          const delLabel = YtLib.isAdmin() ? '삭제' : '숨기기';
+          const delBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': delLabel }, delLabel);
           delBtn.addEventListener('click', async () => {
-            await YtLib.deleteYtSong(it.videoId);
-            toast('목록에서 지웠어요.');
+            const r = await YtLib.deleteYtSong(it.videoId);
+            toast(r?.shared ? '모두의 목록에서 지웠어요.' : '이 기기에서만 숨겼어요. 다른 사람 목록에는 남아 있어요. (모두의 목록은 관리자만 지울 수 있어요)', { ms: 4500 });
             renderSavedList();
           });
           return h('div', { class: 'ui-src-card ui-yt-card', style: 'justify-content:space-between;gap:10px;flex-wrap:wrap' },
@@ -224,7 +227,7 @@ export const mysongScreen = {
           h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px' },
             h('h2', { class: 'ui-wiz-h', style: 'margin:0' }, `저장된 유튜브 노래 (${list.length})`),
             h('span', { class: 'ui-hint', style: 'margin:0' }, '재분석 없이 바로 플레이')),
-          ...rows);
+          ...rows, restoreBtn);
       }
 
       next.addEventListener('click', () => { if (ready()) { if (!W.title.trim()) W.title = W.source === 'file' ? stripExt(W.file?.name) : '유튜브 노래'; show(2); } });
