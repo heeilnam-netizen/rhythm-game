@@ -1,4 +1,4 @@
-// [소유: 온라인 팀] 1:1 방 세션. 방장(host)이 상태의 주인(권위)이고 게스트는 요청만 보낸다.
+// [소유: 온라인 팀] 방 세션(최대 4명: 방장 + 친구 3명). 방장(host)이 상태의 주인(권위)이고 게스트는 요청만 보낸다.
 // 상태 머신: lobby → countdown → playing → result → lobby (라운드 번호로 구분)
 import { createTransport } from './net.js';
 import { randomId } from './code.js';
@@ -10,6 +10,10 @@ export const START_DELAY_MS = 5000;     // 시작 버튼 → 카운트다운 끝
 export const CHAT_MAX = 200, CHAT_KEEP = 50;
 const SS_KEY = 'sb5:online';
 const MOODS = ['hype', 'happy', 'basic', 'worry', 'cry'];
+export const MAX_PLAYERS = 4;
+/** 자리 이름. 첫 친구는 예전처럼 'guest'(2인 호환), 그 뒤는 g2, g3 */
+export const SLOTS = ['host', 'guest', 'g2', 'g3'];
+export const GUEST_SLOTS = SLOTS.slice(1);
 
 // ---------- 작은 도우미 ----------
 const num = (v, lo, hi, d = 0) => { v = Number(v); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
@@ -53,24 +57,29 @@ export const S = {
   status: 'idle',            // idle | searching | waiting-approval | connected | host-lost | denied | closed
   peerConn: 'none',          // 상대 연결 상태: none | ok | unstable
   otherPeer: null, lastSeen: 0, playedRound: 0, resultSeenRound: 0, rewarded: {},
-  myFinal: null, oppLive: null, pending: null, lastResult: null, closedReason: null,
+  myFinal: null, oppLive: null, lives: {}, pending: null, pendingQ: [], lastResult: null, closedReason: null,
+  slot: null, peerOf: {}, seen: {}, tokens: {},
   on(name, fn) { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(fn); return () => listeners.get(name)?.delete(fn); },
   get isHost() { return this.role === 'host'; },
-  get mySlot() { return this.role; },
-  get oppSlot() { return this.role === 'host' ? 'guest' : 'host'; },
+  get mySlot() { return this.role === 'host' ? 'host' : (this.slot || 'guest'); },
+  /** 나를 뺀, 방에 있는 사람 자리들 */
+  oppSlots() { return this.st ? SLOTS.filter((k) => k !== this.mySlot && this.st[k]) : []; },
+  get oppSlot() { return this.oppSlots()[0] || (this.role === 'host' ? 'guest' : 'host'); },
   me_() { return this.st?.[this.mySlot] || null; },
   opp() { return this.st?.[this.oppSlot] || null; },
+  opps() { return this.oppSlots().map((k) => [k, this.st[k]]); },
+  guestSlots() { return this.st ? GUEST_SLOTS.filter((k) => this.st[k]) : []; },
   hostNow() { return Date.now() + this.offset; },
 };
-let tr = null, timers = [], liveTimer = null, liveLast = 0, livePending = null, saveTimer = null, chatTimes = { host: [], guest: [] }, notFoundTimer = null;
+let tr = null, timers = [], liveTimer = null, liveLast = 0, livePending = null, saveTimer = null, chatTimes = {}, notFoundTimer = null;
 
 function setStatus(s) { if (S.status !== s) { S.status = s; emit('status', s); } }
 function persist() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     if (!S.active) return;
-    const o = { role: S.role, hostId: S.hostId, code: S.code, clientId: S.clientId, token: S.token, me: S.me, playedRound: S.playedRound, resultSeenRound: S.resultSeenRound, rewarded: S.rewarded, lastResult: S.lastResult };
-    if (S.isHost) { o.st = S.st; o.chat = S.chat; }
+    const o = { role: S.role, slot: S.slot, hostId: S.hostId, code: S.code, clientId: S.clientId, token: S.token, me: S.me, playedRound: S.playedRound, resultSeenRound: S.resultSeenRound, rewarded: S.rewarded, lastResult: S.lastResult };
+    if (S.isHost) { o.st = S.st; o.chat = S.chat; o.tokens = S.tokens; }
     try { sessionStorage.setItem(SS_KEY, JSON.stringify(o)); } catch {}
   }, 50);
 }
@@ -80,40 +89,58 @@ function clearSaved() { try { sessionStorage.removeItem(SS_KEY); } catch {} }
 function reset() {
   timers.forEach(clearInterval); timers = []; clearTimeout(notFoundTimer);
   tr?.leave(); tr = null;
-  Object.assign(S, { active: false, role: null, code: null, token: null, st: null, chat: [], offset: 0, synced: false, peerConn: 'none', otherPeer: null, lastSeen: 0, myFinal: null, oppLive: null, pending: null });
+  Object.assign(S, { active: false, role: null, slot: null, code: null, token: null, st: null, chat: [], offset: 0, synced: false, peerConn: 'none', otherPeer: null, lastSeen: 0, myFinal: null, oppLive: null, lives: {}, pending: null, pendingQ: [], peerOf: {}, seen: {}, tokens: {} });
 }
 
-function send(msg) { if (tr && S.otherPeer) tr.send(msg, S.otherPeer); }
+/** 게스트: 방장에게. 방장: 들어온 친구 모두에게(또는 except 자리 빼고) */
+function send(msg, except) {
+  if (!tr) return;
+  if (S.isHost) { for (const k of GUEST_SLOTS) { const pid = S.peerOf[k]; if (pid && k !== except && S.st?.[k]) tr.send(msg, pid); } }
+  else if (S.otherPeer) tr.send(msg, S.otherPeer);
+}
+function slotOfPeer(peerId) { return GUEST_SLOTS.find((k) => S.peerOf[k] === peerId) || null; }
 
 function startTimers() {
   timers.push(setInterval(() => {
-    if (!S.otherPeer && !(S.isHost && S.st?.guest)) return;
-    if (S.isHost) { if (S.st.guest) broadcastState(); } else send({ t: 'hb' });
+    if (S.isHost) { if (S.guestSlots().length) broadcastState(); }
+    else if (S.otherPeer) send({ t: 'hb' });
   }, HB_MS));
   timers.push(setInterval(watchdog, 1000));
 }
 
-function touch() {
+/** 방장 쪽 전체 연결 상태: 한 명이라도 불안정하면 unstable */
+function hostConnSummary() {
+  const gs = S.guestSlots(); const v = !gs.length ? 'none' : gs.some((k) => S.st[k].conn !== 'ok') ? 'unstable' : 'ok';
+  if (S.peerConn !== v) { S.peerConn = v; emit('conn', v); }
+}
+function touch(slot) {
+  if (S.isHost) {
+    if (!slot) return; S.seen[slot] = Date.now();
+    const g = S.st[slot]; if (g && g.conn !== 'ok') { g.conn = 'ok'; broadcastState(); }
+    hostConnSummary(); return;
+  }
   S.lastSeen = Date.now();
-  if (S.peerConn !== 'ok') { S.peerConn = 'ok'; if (S.isHost && S.st.guest) { S.st.guest.conn = 'ok'; broadcastState(); } emit('conn', 'ok'); }
+  if (S.peerConn !== 'ok') { S.peerConn = 'ok'; emit('conn', 'ok'); }
 }
 
 function watchdog() {
-  const hasOpp = S.isHost ? !!S.st?.guest : S.status === 'connected' || S.status === 'host-lost';
-  if (!hasOpp) return;
-  const gap = Date.now() - S.lastSeen;
-  if (gap > GONE_MS) {
-    if (S.isHost) guestGone('timeout');
-    else if (S.status !== 'host-lost') { S.peerConn = 'none'; setStatus('host-lost'); emit('conn', 'gone'); }
-  } else if (gap > UNSTABLE_MS && S.peerConn === 'ok') {
-    S.peerConn = 'unstable'; emit('conn', 'unstable');
-    if (S.isHost && S.st.guest) { S.st.guest.conn = 'unstable'; broadcastState(); }
+  if (S.isHost) {
+    for (const k of S.guestSlots()) {
+      const gap = Date.now() - (S.seen[k] || 0);
+      if (gap > GONE_MS) guestGone(k, 'timeout');
+      else if (gap > UNSTABLE_MS && S.st[k].conn === 'ok') { S.st[k].conn = 'unstable'; broadcastState(); emit('conn', 'unstable'); }
+    }
+    hostConnSummary(); return;
   }
+  if (!(S.status === 'connected' || S.status === 'host-lost')) return;
+  const gap = Date.now() - S.lastSeen;
+  if (gap > GONE_MS) { if (S.status !== 'host-lost') { S.peerConn = 'none'; setStatus('host-lost'); emit('conn', 'gone'); } }
+  else if (gap > UNSTABLE_MS && S.peerConn === 'ok') { S.peerConn = 'unstable'; emit('conn', 'unstable'); }
 }
 
 // ================= 방장 =================
 function newState(code) {
-  return { v: PROTO_V, code, seq: 0, round: 0, phase: 'lobby', song: null, difficulty: 'normal', startAt: 0, host: null, guest: null, results: {}, forfeit: {} };
+  return { v: PROTO_V, code, seq: 0, round: 0, phase: 'lobby', song: null, difficulty: 'normal', startAt: 0, host: null, guest: null, g2: null, g3: null, inRound: [], roundPlayers: {}, results: {}, forfeit: {} };
 }
 function hostPlayer(me, id) { return { id, ...cleanPlayer(me), ready: false, conn: 'ok', where: 'lobby' }; }
 
@@ -124,7 +151,7 @@ export function createRoom(code, me) {
   S.synced = true;
   openHost();
   setStatus('connected');
-  addSystemChat('방을 만들었어요. 친구에게 방 코드를 알려 주세요.');
+  addSystemChat('방을 만들었어요. 친구에게 방 코드를 알려 주세요. (최대 4명)');
   persist();
 }
 
@@ -132,8 +159,9 @@ function openHost() {
   tr = createTransport(S.code, {
     onPeerJoin(peerId) { tr.send({ t: 'host', v: PROTO_V, hostId: S.clientId }, peerId); },
     onPeerLeave(peerId) {
-      if (S.pending?.peerId === peerId) { S.pending = null; emit('approval', null); }
-      if (peerId === S.otherPeer) { S.otherPeer = null; S.lastSeen = Math.min(S.lastSeen, Date.now() - UNSTABLE_MS - 1); watchdog(); }
+      if (S.pendingQ.some((p) => p.peerId === peerId)) { S.pendingQ = S.pendingQ.filter((p) => p.peerId !== peerId); nextPending(); }
+      const k = slotOfPeer(peerId);
+      if (k) { delete S.peerOf[k]; S.seen[k] = Math.min(S.seen[k] || 0, Date.now() - UNSTABLE_MS - 1); watchdog(); }
     },
     onError: (e) => emit('neterror', e),
     onMessage: hostOnMessage,
@@ -142,75 +170,95 @@ function openHost() {
 }
 
 function hostOnMessage(m, peerId) {
-  if (m.t === 'ping') { tr.send({ t: 'pong', t0: m.t0, th: Date.now() }, peerId); if (peerId === S.otherPeer) touch(); return; }
+  const slot = slotOfPeer(peerId);
+  if (m.t === 'ping') { tr.send({ t: 'pong', t0: m.t0, th: Date.now() }, peerId); if (slot) touch(slot); return; }
   if (m.t === 'hello') return hostHello(m, peerId);
-  if (peerId !== S.otherPeer) return;          // 승인된 게스트만
-  touch();
-  const g = S.st.guest; if (!g) return;
+  if (!slot) return;          // 승인된 친구만
+  touch(slot);
+  const g = S.st[slot]; if (!g) return;
   switch (m.t) {
     case 'hb': break;
     case 'ready':
       if (S.st.phase === 'lobby' && g.where === 'lobby') { g.ready = !!m.on; broadcastState(); }
       break;
     case 'where': g.where = ['lobby', 'battle', 'result'].includes(m.where) ? m.where : 'lobby'; if (g.where !== 'lobby') g.ready = false; broadcastState(); break;
-    case 'chat': hostChat('guest', m.text, !!m.emote); break;
-    case 'live': if (m.round === S.st.round) { S.oppLive = sanitizeLive(m); emit('live', S.oppLive); } break;
-    case 'final': if (m.round === S.st.round) recordFinal('guest', cleanResult(m.r), m.quit ? 'quit' : null); break;
+    case 'chat': hostChat(slot, m.text, !!m.emote); break;
+    case 'live':
+      if (m.round === S.st.round) {
+        const l = sanitizeLive(m, slot); S.lives[slot] = l; if (slot === S.oppSlot) S.oppLive = l; emit('live', l);
+        send({ ...m, t: 'live', from: slot }, slot);     // 다른 친구들에게도 전달
+      }
+      break;
+    case 'final': if (m.round === S.st.round) recordFinal(slot, cleanResult(m.r), m.quit ? 'quit' : null); break;
     case 'rematch': rematch(); break;
-    case 'bye': guestGone('left'); break;
+    case 'bye': guestGone(slot, 'left'); break;
   }
 }
 
 function hostHello(m, peerId) {
   if (m.v !== PROTO_V) { tr.send({ t: 'deny', reason: 'version' }, peerId); return; }
-  const g = S.st.guest;
-  if (g && m.clientId === g.id && m.token && m.token === S.token) {           // 재접속
-    S.otherPeer = peerId; touch();
+  const cid = str(m.clientId, 40);
+  const back = GUEST_SLOTS.find((k) => S.st[k] && S.st[k].id === cid && m.token && m.token === S.tokens[k]);
+  if (back) {           // 재접속
+    const g = S.st[back];
+    S.peerOf[back] = peerId; S.seen[back] = 0; touch(back);
     g.conn = 'ok';
-    if ((S.st.phase === 'countdown' || S.st.phase === 'playing') && !S.st.results.guest && !S.st.forfeit.guest) recordFinal('guest', null, 'reload', true);
-    tr.send({ t: 'welcome', token: S.token, hostId: S.clientId, resumed: true }, peerId);
+    if ((S.st.phase === 'countdown' || S.st.phase === 'playing') && S.st.inRound?.includes(back) && !S.st.results[back] && !S.st.forfeit[back]) recordFinal(back, null, 'reload', true);
+    tr.send({ t: 'welcome', token: S.tokens[back], hostId: S.clientId, slot: back, resumed: true }, peerId);
     tr.send({ t: 'chatAll', list: S.chat }, peerId);
     broadcastState();
     addSystemChat(g.name + ' 님이 다시 연결됐어요.');
     return;
   }
-  if (g) { tr.send({ t: 'deny', reason: 'full' }, peerId); return; }
   if (S.st.phase !== 'lobby') { tr.send({ t: 'deny', reason: 'busy' }, peerId); return; }
-  if (S.pending && S.pending.peerId !== peerId) { tr.send({ t: 'deny', reason: 'full' }, peerId); return; }
-  S.pending = { peerId, clientId: str(m.clientId, 40) || randomId(8), player: cleanPlayer(m.player) };
+  if (S.pendingQ.some((p) => p.peerId === peerId)) { tr.send({ t: 'wait' }, peerId); return; }
+  if (S.guestSlots().length + S.pendingQ.length >= MAX_PLAYERS - 1) { tr.send({ t: 'deny', reason: 'full' }, peerId); return; }
+  S.pendingQ.push({ peerId, clientId: cid || randomId(8), player: cleanPlayer(m.player) });
   tr.send({ t: 'wait' }, peerId);
-  emit('approval', S.pending);
+  if (!S.pending) nextPending();
+}
+function nextPending() {
+  const head = S.pendingQ[0] || null;
+  if (head !== S.pending) { S.pending = head; emit('approval', head); }
 }
 
 export function approve(ok) {
   const p = S.pending; if (!p || !S.isHost) return;
-  S.pending = null; emit('approval', null);
-  if (!ok) { tr.send({ t: 'deny', reason: 'host' }, p.peerId); return; }
-  if (S.st.guest || S.st.phase !== 'lobby') { tr.send({ t: 'deny', reason: 'full' }, p.peerId); return; }
-  S.token = randomId(16);
-  S.st.guest = { id: p.clientId, ...p.player, ready: false, conn: 'ok', where: 'lobby' };
-  S.otherPeer = p.peerId; touch();
-  tr.send({ t: 'welcome', token: S.token, hostId: S.clientId }, p.peerId);
-  tr.send({ t: 'chatAll', list: S.chat }, p.peerId);
-  addSystemChat(S.st.guest.name + ' 님이 들어왔어요.');
-  broadcastState();
-}
-
-export function kick() {
-  if (!S.isHost || !S.st.guest) return;
-  send({ t: 'deny', reason: 'kicked' });
-  guestGone('kicked');
-}
-
-function guestGone(why) {
-  const g = S.st.guest; if (!g) return;
-  const ph = S.st.phase;
-  if ((ph === 'countdown' || ph === 'playing') && !S.st.results.guest && !S.st.forfeit.guest) {
-    recordFinal('guest', null, why === 'left' ? 'left' : 'timeout', true);
+  S.pendingQ.shift(); S.pending = null; emit('approval', null);
+  if (!ok) tr.send({ t: 'deny', reason: 'host' }, p.peerId);
+  else {
+    const slot = GUEST_SLOTS.find((k) => !S.st[k]);
+    if (!slot || S.st.phase !== 'lobby') tr.send({ t: 'deny', reason: slot ? 'busy' : 'full' }, p.peerId);
+    else {
+      S.tokens[slot] = randomId(16);
+      S.st[slot] = { id: p.clientId, ...p.player, ready: false, conn: 'ok', where: 'lobby' };
+      S.peerOf[slot] = p.peerId; touch(slot);
+      tr.send({ t: 'welcome', token: S.tokens[slot], hostId: S.clientId, slot }, p.peerId);
+      tr.send({ t: 'chatAll', list: S.chat }, p.peerId);
+      addSystemChat(S.st[slot].name + ' 님이 들어왔어요.');
+      broadcastState();
+    }
   }
-  S.st.guest = null; S.token = null; S.otherPeer = null; S.peerConn = 'none'; S.oppLive = null;
+  setTimeout(nextPending, 0);
+}
+
+export function kick(slot = 'guest') {
+  if (!S.isHost || !GUEST_SLOTS.includes(slot) || !S.st[slot]) return;
+  const pid = S.peerOf[slot]; if (pid) tr.send({ t: 'deny', reason: 'kicked' }, pid);
+  guestGone(slot, 'kicked');
+}
+
+function guestGone(slot, why) {
+  const g = S.st[slot]; if (!g) return;
+  const ph = S.st.phase;
+  if ((ph === 'countdown' || ph === 'playing') && S.st.inRound?.includes(slot) && !S.st.results[slot] && !S.st.forfeit[slot]) {
+    recordFinal(slot, null, why === 'left' ? 'left' : 'timeout', true);
+  }
+  S.st[slot] = null; delete S.tokens[slot]; delete S.peerOf[slot]; delete S.lives[slot]; delete S.seen[slot];
+  if (S.oppSlot !== slot) S.oppLive = S.lives[S.oppSlot] || null;
   addSystemChat(g.name + (why === 'kicked' ? ' 님을 내보냈어요.' : why === 'left' ? ' 님이 나갔어요.' : ' 님의 연결이 끊겼어요.'));
   if (S.st.phase === 'result' || S.st.phase === 'lobby') { S.st.phase = 'lobby'; S.st.host.ready = false; }
+  hostConnSummary();
   emit('conn', 'gone');
   broadcastState();
 }
@@ -226,26 +274,28 @@ function broadcastState() {
 export function setSong(song, difficulty) {
   if (!S.isHost || S.st.phase !== 'lobby') return;
   S.st.song = cleanSong(song); if (difficulty) S.st.difficulty = ['easy', 'normal', 'hard'].includes(difficulty) ? difficulty : 'normal';
-  if (S.st.guest) S.st.guest.ready = false;     // 곡이 바뀌면 준비를 다시
+  for (const k of S.guestSlots()) S.st[k].ready = false;     // 곡이 바뀌면 준비를 다시
   broadcastState();
 }
 
 export function canStart() {
   const st = S.st; if (!S.isHost || !st) return { ok: false, why: '' };
   if (st.phase !== 'lobby') return { ok: false, why: '아직 이전 판이 끝나지 않았어요.' };
-  if (!st.guest) return { ok: false, why: '친구가 들어오면 시작할 수 있어요.' };
-  if (st.guest.conn !== 'ok') return { ok: false, why: '친구 연결이 불안정해요.' };
+  const gs = S.guestSlots();
+  if (!gs.length) return { ok: false, why: '친구가 들어오면 시작할 수 있어요. (최대 4명)' };
+  if (gs.some((k) => st[k].conn !== 'ok')) return { ok: false, why: '친구 연결이 불안정해요.' };
   if (!st.song) return { ok: false, why: '노래를 먼저 골라 주세요.' };
-  if (st.guest.where !== 'lobby') return { ok: false, why: '친구가 아직 결과 화면에 있어요.' };
-  if (!st.guest.ready) return { ok: false, why: '친구가 준비하면 시작할 수 있어요.' };
+  if (gs.some((k) => st[k].where !== 'lobby')) return { ok: false, why: '친구가 아직 결과 화면에 있어요.' };
+  if (gs.some((k) => !st[k].ready)) return { ok: false, why: gs.length > 1 ? '모든 친구가 준비하면 시작할 수 있어요.' : '친구가 준비하면 시작할 수 있어요.' };
   return { ok: true };
 }
 export function startBattle() {
   const c = canStart(); if (!c.ok) return c;
   const st = S.st;
   st.round++; st.phase = 'countdown'; st.startAt = Date.now() + START_DELAY_MS; st.results = {}; st.forfeit = {};
-  st.host.ready = false; st.guest.ready = false;
-  S.myFinal = null; S.oppLive = null;
+  st.inRound = SLOTS.filter((k) => st[k]);
+  st.roundPlayers = {}; for (const k of st.inRound) { const p = st[k]; st.roundPlayers[k] = { name: p.name, character: p.character, equip: p.equip, adjust: p.adjust }; p.ready = false; }
+  S.myFinal = null; S.oppLive = null; S.lives = {};
   broadcastState();
   const r = st.round;
   setTimeout(() => { if (S.st && S.st.round === r && S.st.phase === 'countdown') { S.st.phase = 'playing'; broadcastState(); } }, START_DELAY_MS);
@@ -257,14 +307,15 @@ function recordFinal(slot, r, forfeitReason, silent) {
   if (r && !r.quit && !forfeitReason) st.results[slot] = r;
   else { st.forfeit[slot] = forfeitReason || 'quit'; if (r) st.results[slot] = r; }
   const done = (s) => !!st.results[s] || !!st.forfeit[s];
-  if (done('host') && done('guest')) { st.phase = 'result'; }
+  const who = st.inRound?.length ? st.inRound : ['host', 'guest'];
+  if (who.every(done)) { st.phase = 'result'; }
   if (!silent) broadcastState(); else { st.seq++; send({ t: 'state', st }); emit('state', st); persist(); }
   if (st.phase === 'result') snapshotResult();
 }
 
 export function rematch() {
   if (S.isHost) {
-    if (S.st.phase === 'result') { S.st.phase = 'lobby'; S.st.host.ready = false; if (S.st.guest) S.st.guest.ready = false; broadcastState(); }
+    if (S.st.phase === 'result') { S.st.phase = 'lobby'; S.st.host.ready = false; for (const k of S.guestSlots()) S.st[k].ready = false; broadcastState(); }
   } else send({ t: 'rematch' });
 }
 
@@ -293,7 +344,7 @@ function hostChat(slot, text, emote, checked) {
 // ================= 게스트 =================
 export function joinRoom(code, me, resume) {
   reset();
-  Object.assign(S, { active: true, role: 'guest', code, me, hostId: resume?.hostId || null, clientId: resume?.clientId || randomId(8), token: resume?.token || null, playedRound: resume?.playedRound || 0, resultSeenRound: resume?.resultSeenRound || 0, rewarded: resume?.rewarded || {}, lastResult: resume?.lastResult || null, closedReason: null });
+  Object.assign(S, { active: true, role: 'guest', slot: resume?.slot || null, code, me, hostId: resume?.hostId || null, clientId: resume?.clientId || randomId(8), token: resume?.token || null, playedRound: resume?.playedRound || 0, resultSeenRound: resume?.resultSeenRound || 0, rewarded: resume?.rewarded || {}, lastResult: resume?.lastResult || null, closedReason: null });
   setStatus('searching');
   tr = createTransport(code, {
     onPeerJoin(peerId) { tr.send({ t: 'hello', v: PROTO_V, clientId: S.clientId, token: S.token, player: cleanPlayer(me) }, peerId); },
@@ -315,7 +366,7 @@ function guestOnMessage(m, peerId) {
   }
   if (m.t === 'welcome') {
     if (S.hostId && m.hostId !== S.hostId) return;        // 다른 사람이 방장인 척하는 것 무시
-    S.otherPeer = peerId; S.token = m.token; S.hostId = m.hostId; touch();
+    S.otherPeer = peerId; S.token = m.token; S.hostId = m.hostId; if (GUEST_SLOTS.includes(m.slot)) S.slot = m.slot; else S.slot = 'guest'; touch();
     clearTimeout(notFoundTimer);
     setStatus('connected'); persist();
     syncClock();
@@ -334,7 +385,10 @@ function guestOnMessage(m, peerId) {
     case 'chat': if (m.m) { S.chat.push(m.m); if (S.chat.length > CHAT_KEEP) S.chat.shift(); emit('chat', m.m); } break;
     case 'chatAll': S.chat = Array.isArray(m.list) ? m.list.slice(-CHAT_KEEP) : []; emit('chatAll', S.chat); break;
     case 'pong': onPong(m); break;
-    case 'live': if (S.st && m.round === S.st.round) { S.oppLive = sanitizeLive(m); emit('live', S.oppLive); } break;
+    case 'live': if (S.st && m.round === S.st.round) {
+      const from = SLOTS.includes(m.from) ? m.from : 'host'; if (from === S.mySlot) break;
+      const l = sanitizeLive(m, from); S.lives[from] = l; if (from === S.oppSlot) S.oppLive = l; emit('live', l);
+    } break;
     case 'closed': S.closedReason = 'host-left'; setStatus('closed'); emit('closed', 'host-left'); clearSaved(); reset(); break;
   }
 }
@@ -379,13 +433,13 @@ export function sendChat(text, emote = false) {
   if (!S.otherPeer) return { ok: false, why: 'offline' };
   send({ t: 'chat', text, emote }); return { ok: true };
 }
-function sanitizeLive(m) {
-  return { score: Math.round(num(m.score, 0, 1000000)), combo: Math.round(num(m.combo, 0, 99999)), maxCombo: Math.round(num(m.maxCombo, 0, 99999)), accuracy: num(m.accuracy, 0, 100), gauge: num(m.gauge, 0, 100), mood: MOODS.includes(m.mood) ? m.mood : 'basic', phase: str(m.phase, 16), finished: !!m.finished, at: Date.now() };
+function sanitizeLive(m, slot) {
+  return { slot: slot || 'host', score: Math.round(num(m.score, 0, 1000000)), combo: Math.round(num(m.combo, 0, 99999)), maxCombo: Math.round(num(m.maxCombo, 0, 99999)), accuracy: num(m.accuracy, 0, 100), gauge: num(m.gauge, 0, 100), mood: MOODS.includes(m.mood) ? m.mood : 'basic', phase: str(m.phase, 16), finished: !!m.finished, at: Date.now() };
 }
 /** 점수 전송: 250ms throttle + 마지막 값 보장(trailing) */
 export function sendLive(state, force) {
   if (!S.st) return;
-  livePending = { t: 'live', round: S.st.round, score: state.score, combo: state.combo, maxCombo: state.maxCombo, accuracy: state.accuracy, gauge: state.gauge, mood: state.mood, phase: state.phase, finished: !!state.finished };
+  livePending = { t: 'live', from: S.mySlot, round: S.st.round, score: state.score, combo: state.combo, maxCombo: state.maxCombo, accuracy: state.accuracy, gauge: state.gauge, mood: state.mood, phase: state.phase, finished: !!state.finished };
   const now = Date.now(), wait = 250 - (now - liveLast);
   const flush = () => { liveTimer = null; liveLast = Date.now(); if (livePending) { send(livePending); S.liveSent = (S.liveSent || 0) + 1; livePending = null; } };
   if (force || wait <= 0) { clearTimeout(liveTimer); flush(); } else if (!liveTimer) liveTimer = setTimeout(flush, wait);
@@ -403,23 +457,33 @@ export function finishMine(result, quit) {
 function snapshotResult() {
   const st = S.st;
   if (S.lastResult && S.lastResult.round === st.round) return;
-  S.lastResult = { round: st.round, song: st.song, difficulty: st.difficulty, results: JSON.parse(JSON.stringify(st.results)), forfeit: { ...st.forfeit }, host: st.host, guest: st.guest };
+  const slots = st.inRound?.length ? [...st.inRound] : ['host', 'guest'];
+  S.lastResult = { round: st.round, song: st.song, difficulty: st.difficulty, results: JSON.parse(JSON.stringify(st.results)), forfeit: { ...st.forfeit }, slots };
+  for (const k of slots) S.lastResult[k] = st[k] || st.roundPlayers?.[k] || null;
   emit('result', S.lastResult);
   persist();
 }
 /** 게스트 쪽: 방장이 사라진 채로 내 판이 끝났을 때 결과를 스스로 확정 */
 export function localResultWithoutHost() {
   const st = S.st; if (!st) return null;
-  S.lastResult = { round: st.round, song: st.song, difficulty: st.difficulty, results: { [S.mySlot]: S.myFinal?.r || null }, forfeit: { [S.oppSlot]: 'timeout' }, host: st.host, guest: st.guest, hostLost: true };
+  const slots = st.inRound?.length ? [...st.inRound] : ['host', 'guest'];
+  const forfeit = {}; for (const k of slots) if (k !== S.mySlot && !st.results?.[k]) forfeit[k] = 'timeout';
+  S.lastResult = { round: st.round, song: st.song, difficulty: st.difficulty, results: { ...(st.results || {}), [S.mySlot]: S.myFinal?.r || null }, forfeit, slots, hostLost: true };
+  for (const k of slots) S.lastResult[k] = st[k] || st.roundPlayers?.[k] || null;
   persist(); return S.lastResult;
 }
-/** 승패: 'win' | 'lose' | 'draw' (내 기준) */
+/** 순위용 값: 기권은 -1 */
+function val(lr, k) { return lr.forfeit?.[k] ? -1 : (lr.results?.[k]?.score ?? 0); }
+/** 이번 판에 나온 자리들 */
+export function resultSlots(lr) { return lr.slots?.length ? lr.slots : ['host', 'guest']; }
+/** 등수(1부터, 같은 점수는 같은 등수) */
+export function placement(lr, slot) { const v = val(lr, slot); return 1 + resultSlots(lr).filter((k) => val(lr, k) > v).length; }
+/** 승패: 'win' | 'lose' | 'draw' (내 기준). 여럿이면 1등만 win, 공동 1등은 draw */
 export function outcome(lr, mine = S.mySlot) {
-  const other = mine === 'host' ? 'guest' : 'host';
-  const fm = !!lr.forfeit?.[mine], fo = !!lr.forfeit?.[other];
-  if (fm && fo) return 'draw'; if (fm) return 'lose'; if (fo) return 'win';
-  const a = lr.results?.[mine]?.score ?? 0, b = lr.results?.[other]?.score ?? 0;
-  return a > b ? 'win' : a < b ? 'lose' : 'draw';
+  const others = resultSlots(lr).filter((k) => k !== mine);
+  if (!others.length) return 'draw';
+  const a = val(lr, mine), best = Math.max(...others.map((k) => val(lr, k)));
+  return a > best ? 'win' : a < best ? 'lose' : 'draw';
 }
 
 export function leaveRoom() {
@@ -437,9 +501,10 @@ export function resumeSaved() {
   const s = savedSession(); if (!s || !s.code || !s.role) return false;
   if (s.role === 'host' && s.st) {
     reset();
-    Object.assign(S, { active: true, role: 'host', code: s.code, clientId: s.clientId, token: s.token, me: s.me, st: s.st, chat: s.chat || [], playedRound: s.playedRound || 0, resultSeenRound: s.resultSeenRound || 0, rewarded: s.rewarded || {}, lastResult: s.lastResult || null, synced: true });
+    Object.assign(S, { active: true, role: 'host', code: s.code, clientId: s.clientId, token: s.token, tokens: s.tokens || {}, me: s.me, st: s.st, chat: s.chat || [], playedRound: s.playedRound || 0, resultSeenRound: s.resultSeenRound || 0, rewarded: s.rewarded || {}, lastResult: s.lastResult || null, synced: true });
     S.st.host.ready = false;
-    if (S.st.guest) { S.st.guest.conn = 'unstable'; S.lastSeen = Date.now() - UNSTABLE_MS - 1; S.peerConn = 'unstable'; }
+    for (const k of GUEST_SLOTS) { if (S.st[k] === undefined) S.st[k] = null; if (S.st[k]) { S.st[k].conn = 'unstable'; S.seen[k] = Date.now() - UNSTABLE_MS - 1; S.peerConn = 'unstable'; } }
+    if (!S.tokens.guest && s.token && S.st.guest) S.tokens.guest = s.token;
     openHost(); setStatus('connected');
     if (S.st.phase === 'countdown' || S.st.phase === 'playing') {
       if (!S.st.results.host && !S.st.forfeit.host) recordFinal('host', null, 'reload');

@@ -5,7 +5,7 @@ import * as Songs from '../engine/songs.js';
 import * as YtLib from '../engine/ytlibrary.js';
 import * as Scores from '../online/scores.js';
 import { chartStyle } from '../engine/chartconfig.js';
-import { profile, getSettings, saveSettings, pref, setPref, seg, stepper, DIFFS, diffLabel, fmtClock, fmtNum, findRecord, isTouch, page } from './common.js';
+import { profile, getSettings, saveSettings, pref, setPref, seg, stepper, DIFFS, fmtClock, fmtNum, findRecord, isTouch, page } from './common.js';
 import { icon } from './icons.js';
 
 export const SONG_ART = [
@@ -34,13 +34,16 @@ export function playOptions({ withDiff = true, onChange } = {}) {
   return wrap;
 }
 
-export function confirmStart({ title, lines = [], onStart }) {
-  const s = getSettings();
+// 시작 확인 창: 여기서 바로 난이도·건반·속도를 바꾸고 시작(요구: 곡 고르기에서 난이도 바꿔 시작)
+export function confirmStart({ title, onStart, onClose }) {
   const touch = isTouch();
-  const body = h('div', { class: 'ui-confirm' },
-    h('ul', { class: 'ui-confirm-list' }, lines.map((l) => h('li', null, h('span', null, l[0]), h('b', null, l[1])))),
-    h('p', { class: 'ui-hint ui-confirm-how' }, touch ? '화면 아래 건반을 눌러요.' : `키보드 ${KEY_HINT[s.keys] || KEY_HINT[7]} 로 쳐요. 멈출 땐 Esc.`));
-  modal({ title, body, actions: [{ label: '바꾸기', kind: 'ghost', value: false }, { label: '시작!', kind: 'primary', value: true }], onClose: (v) => { if (v === true) onStart(); } });
+  const how = h('p', { class: 'ui-hint ui-confirm-how' });
+  const setHow = () => { how.textContent = touch ? '화면 아래 건반을 눌러요.' : `키보드 ${KEY_HINT[getSettings().keys] || KEY_HINT[7]} 로 쳐요. 멈출 땐 Esc.`; };
+  const opts = playOptions({ onChange: setHow });
+  opts.classList.add('ui-confirm-opts');
+  setHow();
+  const body = h('div', { class: 'ui-confirm' }, opts, how);
+  modal({ title, body, actions: [{ label: '취소', kind: 'ghost', value: false }, { label: '시작!', kind: 'primary', value: true }], onClose: (v) => { onClose?.(); if (v === true) onStart(opts.getDifficulty()); } });
 }
 
 export const songsScreen = {
@@ -49,7 +52,9 @@ export const songsScreen = {
     if (!p) { go('profiles', {}, { replace: true }); return; }
     touchDefaultOnce();
     const list = h('div', { class: 'ui-song-list', role: 'list' });
-    const opts = playOptions({ onChange: () => renderList() });
+    let opts = playOptions({ onChange: () => renderList() });
+    // 확인 창에서 바꾼 값을 목록 위 선택에도 반영
+    const syncOpts = () => { const n = playOptions({ onChange: () => renderList() }); opts.replaceWith(n); opts = n; renderList(); };
     let ytSongs = [];
     YtLib.loadYtLibrary().then((rows) => { ytSongs = rows || []; renderList(); }).catch(() => {});
     let tops = new Map();
@@ -102,20 +107,16 @@ export const songsScreen = {
     }
 
     function ask(song) {
-      const diff = opts.getDifficulty(); const s = getSettings();
       confirmStart({
-        title: song.title,
-        lines: [['난이도', diffLabel(diff)], ['건반', s.keys + '개'], ['노트 속도', (+s.speed).toFixed(1) + '배']],
-        onStart: () => go('play', { song: { type: 'original', id: song.id, title: song.title }, difficulty: diff, from: 'songs' }),
+        title: song.title, onClose: syncOpts,
+        onStart: (diff) => go('play', { song: { type: 'original', id: song.id, title: song.title }, difficulty: diff, from: 'songs' }),
       });
     }
 
     function askYt(yt) {
-      const diff = opts.getDifficulty(); const s = getSettings();
       confirmStart({
-        title: yt.title,
-        lines: [['난이도', diffLabel(diff)], ['건반', s.keys + '개'], ['노트 속도', (+s.speed).toFixed(1) + '배']],
-        onStart: () => go('play', {
+        title: yt.title, onClose: syncOpts,
+        onStart: (diff) => go('play', {
           song: { type: 'youtube', videoId: yt.videoId, title: yt.title, bpm: yt.bpm, firstBeat: +yt.firstBeat || 0, lengthSec: yt.lengthSec || 0, env: YtLib.unpackYtSongEnv(yt) },
           difficulty: diff,
           from: 'songs',

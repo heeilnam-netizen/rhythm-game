@@ -259,6 +259,7 @@ body.shell-off #shellHeader,body.shell-off #shellTabs{display:none}
 .ui-confirm-list li{display:flex;justify-content:space-between;padding:10px 14px;border-radius:12px;background:rgba(6,5,26,.45)}
 .ui-confirm-list b{color:#fff}
 .ui-confirm-how{margin-top:10px}
+.ui-confirm-opts{margin:0;padding:10px;background:rgba(6,5,26,.35)}
 @media (max-width:720px){
   .ui-opts{flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px;position:static}
   .ui-opt{justify-content:space-between}

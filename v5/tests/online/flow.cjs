@@ -208,17 +208,54 @@ async function waitResult(c, timeout = 30000) { try { await c.page.waitForSelect
   await H.page.click('.on-approve-modal .btn-primary');
   await K2.page.waitForSelector('.on-lobby-grid:not([hidden])', { timeout: 10000 });
   await L.shot(K2, '22_phone_land_lobby');
+  // ---- 11b. 최대 4명: 3·4번째 사람은 허락받아 들어오고, 5번째는 '가득 참'
   const K3 = await L.client('모르는사람');
-  await L.open(K3); await L.ensureProfile(K3); await L.toOnline(K3);
-  await K3.page.fill('.on-code-input', code); await K3.page.click('.on-join-btn');
-  await K3.page.waitForSelector('.modal', { timeout: 20000 });
-  check('3번째 사람은 "꽉 찬 방" 안내(1:1)', (await K3.page.textContent('.modal')).includes('두 명'));
-  check('3번째 사람 입장 요청이 방장에게 뜨지 않음', !(await H.page.$('.on-approve-modal')));
+  const K4 = await L.client('삼촌');
+  const K5 = await L.client('다섯째');
+  for (const c of [K3, K4]) {
+    await L.open(c); await L.ensureProfile(c); await L.toOnline(c);
+    await c.page.fill('.on-code-input', code); await c.page.click('.on-join-btn');
+    await H.page.waitForSelector('.on-approve-modal', { timeout: 30000 });
+    await H.page.click('.on-approve-modal .btn-primary');
+    await c.page.waitForSelector('.on-lobby-grid:not([hidden])', { timeout: 15000 });
+  }
+  const slots4 = await ev(H, () => ['host', 'guest', 'g2', 'g3'].filter((k) => window.__online.S.st[k]).length);
+  check('4명까지 입장(방장+3명)', slots4 === 4, slots4);
+  check('대기실에 4명 카드', (await H.page.$$('.on-pcard:not(.on-pcard-empty)')).length === 4);
+  await L.open(K5); await L.ensureProfile(K5); await L.toOnline(K5);
+  await K5.page.fill('.on-code-input', code); await K5.page.click('.on-join-btn');
+  await K5.page.waitForSelector('.modal', { timeout: 20000 });
+  check('5번째 사람은 "가득 찬 방" 안내', (await K5.page.textContent('.modal')).includes('가득'));
+  check('5번째 사람 입장 요청이 방장에게 뜨지 않음', !(await H.page.$('.on-approve-modal')));
+  await L.shot(H, '22b_pc_lobby_4p');
+  // 4명 대결 한 판
+  await ev(H, () => { window.__fakeDur = 5000; window.__fakeSkill = 0.95; });
+  for (const [c, sk] of [[K2, 0.3], [K3, 0.6], [K4, 0.1]]) { await ev(c, (x) => { window.__fakeDur = 5000; window.__fakeSkill = x; }, sk); }
+  for (const c of [K2, K3, K4]) { await c.page.waitForSelector('.on-ready:not([disabled])', { timeout: 10000 }); await c.page.click('.on-ready'); }
+  await H.page.waitForSelector('.on-start:not([disabled])', { timeout: 15000 });
+  await H.page.click('.on-start');
+  await H.page.waitForSelector('.on-battle-root', { timeout: 10000 });
+  await L.W(2500);
+  check('대결 중 상대 3명 표시', (await H.page.$$('.on-opp-row')).length === 3);
+  await L.W(4000);
+  const k4rows = await K4.page.$$eval('.on-opp-row .on-opp-score', (els) => els.map((e) => e.textContent));
+  check('손님끼리도 점수가 보임(방장이 전달)', k4rows.length === 3 && k4rows.filter((t) => t !== '0').length >= 2, k4rows);
+  await L.shot(H, '22c_pc_battle_4p');
+  for (const c of [H, K2, K3, K4]) await waitResult(c, 40000);
+  const t4 = await H.page.textContent('.on-res-title');
+  check('4명 결과: 방장 1등', t4.includes('1등'), t4);
+  check('4명 결과: 카드 4장 + 등수', (await H.page.$$('.on-res-side')).length === 4 && (await H.page.$$('.on-res-place')).length === 4);
+  const t4k = await K4.page.textContent('.on-res-title');
+  check('4명 결과: 손님도 등수 표시', /[234]등/.test(t4k), t4k);
+  await L.shot(H, '22d_pc_result_4p');
+  for (const c of [H, K2, K3, K4]) { await c.page.click('.on-again'); }
+  await H.page.waitForSelector('.on-lobby');
+  await K3.page.close({ runBeforeUnload: false }); await K4.page.close({ runBeforeUnload: false });
   // 잘못된 코드
-  await K3.page.click('.modal .btn:not(.btn-primary)');
-  await K3.page.waitForSelector('.on-join-btn');
-  await K3.page.fill('.on-code-input', 'AB1'); await K3.page.click('.on-join-btn');
-  check('잘못된 코드 → 버튼 옆 오류 문구', (await K3.page.textContent('.on-card-join .on-err')).length > 0, await K3.page.textContent('.on-card-join .on-err'));
+  await K5.page.click('.modal .btn:not(.btn-primary)');
+  await K5.page.waitForSelector('.on-join-btn');
+  await K5.page.fill('.on-code-input', 'AB1'); await K5.page.click('.on-join-btn');
+  check('잘못된 코드 → 버튼 옆 오류 문구', (await K5.page.textContent('.on-card-join .on-err')).length > 0, await K5.page.textContent('.on-card-join .on-err'));
 
   // ---- 12. 방장이 방 닫기 → 손님 안내
   await H.page.click('.on-leave'); await H.page.click('.modal .btn-primary');
@@ -229,7 +266,7 @@ async function waitResult(c, timeout = 30000) { try { await c.page.waitForSelect
   await K2.page.waitForSelector('.on-code', { timeout: 10000 });
   check('손님이 바로 새 방을 만들 수 있음', (await L.st(K2)).role === 'host');
 
-  for (const c of [H, K2, K3]) out.errors[c.label] = c.logs;
+  for (const c of [H, K2, K3, K4, K5]) out.errors[c.label] = c.logs;
   out.errors['딸'] = K.logs;
   const errCount = Object.values(out.errors).flat().filter((l) => !/favicon|Failed to load resource/.test(l)).length;
   check('콘솔 오류 0', errCount === 0, out.errors);

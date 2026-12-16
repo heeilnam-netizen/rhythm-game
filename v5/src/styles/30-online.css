@@ -154,3 +154,15 @@ textarea.on-input{resize:vertical;min-height:60px;font-size:14px}
   .on-opp{max-width:200px}
   .on-opp-avawrap,.on-opp-ava{flex-basis:44px;width:44px;height:44px}
 }
+/* 3~4명 방 */
+.on-players.on-players-multi{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+.on-res-grid.on-res-multi{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.on-res-place{align-self:center}
+.on-opp-row{display:flex;flex-direction:column;gap:4px}
+.on-opp-multi{gap:4px}
+.on-opp-multi .on-opp-row+.on-opp-row{border-top:1px solid rgba(255,255,255,.12);padding-top:4px}
+.on-opp-multi .on-opp-ava{width:38px;height:38px}
+.on-opp-multi .on-opp-face{display:none}
+.on-yt-auto{display:flex;flex-direction:column;gap:6px;margin:6px 0}
+.on-opp-multi .on-opp-avawrap{flex-basis:38px;height:38px}
+.on-res-multi .on-res-place{margin-top:16px}
