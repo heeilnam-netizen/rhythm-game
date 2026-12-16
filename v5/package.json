@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node build.mjs",
     "dev": "node build.mjs --dev",
-    "serve": "node tools/serve.mjs"
+    "serve": "node tools/serve.mjs",
+    "deploy": "node tools/deploy-site.mjs"
   },
   "keywords": [],
   "author": "",

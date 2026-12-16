@@ -24,6 +24,44 @@ if (-not $File) {
   exit 1
 }
 
+# 자동 최신화: 사이트에 새 버전이 있으면 이 폴더의 index.html 을 받아 바꿈. 실패하면 있던 파일로 그대로 켬.
+# (곡 목록 yt-library.json 은 이 PC 에서 만든 곡이 들어 있어서 건드리지 않음. 온라인 곡 목록은 게임이 알아서 합침)
+$IndexPath = Join-Path $Here 'index.html'
+if ($File -eq $IndexPath) {
+  $SiteUrl = 'https://heeilnam-netizen.github.io/rhythm-game/'
+  $NewPath = $IndexPath + '.new'
+  try {
+    $ProgressPreference = 'SilentlyContinue'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $readBuild = {
+      param($p)
+      $fs = [System.IO.File]::OpenRead($p); $buf = New-Object byte[] 8192; $n = $fs.Read($buf, 0, 8192); $fs.Close()
+      if ([System.Text.Encoding]::UTF8.GetString($buf, 0, $n) -match 'name="kbrg-build" content="([^"]+)"') { $Matches[1] } else { '' }
+    }
+    $mine = & $readBuild $IndexPath
+    $stamp = [DateTime]::UtcNow.Ticks
+    $vr = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri ($SiteUrl + 'version.json?t=' + $stamp)
+    $latest = if ($vr.Content -match '"build"\s*:\s*"([^"]+)"') { $Matches[1] } else { '' }
+    if ($latest -and [string]::CompareOrdinal($latest, $mine) -gt 0) {
+      Write-Host '새 버전이 있어요. 받는 중...' -ForegroundColor Cyan
+      Invoke-WebRequest -UseBasicParsing -TimeoutSec 90 -Uri ($SiteUrl + 'index.html?t=' + $stamp) -OutFile $NewPath
+      $got = & $readBuild $NewPath
+      if ((Get-Item -LiteralPath $NewPath).Length -gt 500000 -and $got -eq $latest) {
+        Copy-Item -LiteralPath $IndexPath -Destination (Join-Path $Here 'index.prev.html') -Force
+        Move-Item -LiteralPath $NewPath -Destination $IndexPath -Force
+        Write-Host '최신 버전으로 바꿨어요.' -ForegroundColor Green
+      } else {
+        Remove-Item -LiteralPath $NewPath -Force -ErrorAction SilentlyContinue
+        Write-Host '받은 파일이 이상해서 있던 버전으로 켤게요.' -ForegroundColor Yellow
+      }
+    }
+  } catch {
+    Remove-Item -LiteralPath $NewPath -Force -ErrorAction SilentlyContinue
+    Write-Host '새 버전 확인을 못 했어요(인터넷 연결 확인). 있던 버전으로 켤게요.' -ForegroundColor Yellow
+  }
+  $ErrorActionPreference = 'Stop'
+}
+
 $listener = New-Object System.Net.HttpListener
 $listener.Prefixes.Add($Url)
 try {
