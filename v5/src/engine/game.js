@@ -143,7 +143,7 @@ class Game {
   }
   resizeCanvas() {
     const r = this.lanesBox.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.lite ? 1 : (matchMedia?.('(pointer: coarse)').matches ? 1.5 : 2));
     this.cw = Math.max(1, r.width); this.ch = Math.max(1, r.height); this.dpr = dpr;
     const W = Math.round(this.cw * dpr); const H = Math.round(this.ch * dpr);
     if (this.canvas.width !== W || this.canvas.height !== H) { this.canvas.width = W; this.canvas.height = H; }
@@ -505,7 +505,8 @@ class Game {
   focusGame() {
     try {
       const ae = document.activeElement;
-      if (ae && ae !== document.body && ae !== this.el && ae.blur) ae.blur();
+      if (ae === this.el) return;           // 이미 게임에 초점이 있으면 아무것도 안 함(누를 때마다 다시 하지 않게)
+      if (ae && ae !== document.body && ae.blur) ae.blur();
       this.el.focus({ preventScroll: true });
     } catch {}
   }
@@ -582,9 +583,19 @@ class Game {
     if (draw) {
       const dt = this._lastP ? P - this._lastP : 16.7; this._lastP = P;
       if (dt > 4 && dt < 50) this._frameMs = this._frameMs ? this._frameMs * 0.95 + dt * 0.05 : dt;
+      if (this.phase === 'playing' && !this.lite) {
+        // 2초 넘게 평균 22ms(약 45fps) 아래로 떨어지면 가벼운 모드: 캐릭터 효과 줄이고 화면 해상도 낮춤
+        if ((this._frameMs || 0) > 22) { this._slowSince = this._slowSince || P; if (P - this._slowSince > 2000) this.setLite(true); } else this._slowSince = 0;
+      }
       const lead = Math.min(25, this._frameMs || 16.7) / 1000; // 그린 화면은 약 한 프레임 뒤에 보임
       this.draw(P, t + lead + (this.settings.visualOffsetMs || 0) / 1000);
     }
+  }
+  setLite(on) {
+    if (this.lite === on) return;
+    this.lite = on; this.el.classList.toggle('en-lite', on);
+    try { this.avatar?.update?.({ effects: !on && this.settings.effects !== false }); } catch {}
+    this.resizeCanvas();
   }
   updateCount(t) {
     if (this.ovMode !== 'count') return;
@@ -678,9 +689,9 @@ class Game {
       }
     }
     // 판정선
+    if (fx && !this.lite) { c.fillStyle = 'rgba(34,211,238,.22)'; c.fillRect(0, judgeY - 6, W, 12); }
     c.fillStyle = 'rgba(34,211,238,.95)';
-    if (fx) { c.shadowColor = '#22d3ee'; c.shadowBlur = 8; }
-    c.fillRect(0, judgeY - 2, W, 4); c.shadowBlur = 0;
+    c.fillRect(0, judgeY - 2, W, 4);
     c.fillStyle = 'rgba(8,12,32,.55)'; c.fillRect(0, judgeY + 2, W, H - judgeY - 2); // 판정 글씨 칸
     // 효과
     if (fx) {
@@ -709,9 +720,10 @@ class Game {
     if (total > 0 && t > -9) { const pr = clamp(t / total, 0, 1); if (Math.abs(pr - (this.lastPr || 0)) > 0.002) { this.lastPr = pr; this.progressFill.style.width = (pr * 100).toFixed(1) + '%'; } }
   }
   noteRect(c, x, y, w, hh, fill, edge, alpha, glow) {
+    // 빛(glow)은 shadowBlur 대신 살짝 큰 반투명 사각형 한 장 (휴대폰에서 shadowBlur 는 매우 느림)
+    if (glow && !this.lite) { c.globalAlpha = alpha * 0.28; c.fillStyle = fill; this.rr(c, x - 3, y - hh / 2 - 3, w + 6, hh + 6, 7); c.fill(); }
     c.globalAlpha = alpha;
-    if (glow) { c.shadowColor = fill; c.shadowBlur = 8; }
-    c.fillStyle = fill; this.rr(c, x, y - hh / 2, w, hh, 4); c.fill(); c.shadowBlur = 0;
+    c.fillStyle = fill; this.rr(c, x, y - hh / 2, w, hh, 4); c.fill();
     c.strokeStyle = edge; c.lineWidth = 1.5; this.rr(c, x, y - hh / 2, w, hh, 4); c.stroke();
     c.globalAlpha = 1;
   }

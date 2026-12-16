@@ -142,3 +142,12 @@
 .en-cal-adjust>span{color:var(--text-mute,#8e86bf);font-size:.85rem}
 .en-cal-val{font-size:1.1rem}
 .en-cal-nudge{display:flex;gap:8px}
+/* 성능: 플레이 중 캐릭터 무대를 따로 그리게(노트판이 바뀔 때 같이 다시 그리지 않게) + 무거운 흐림·그림자 끄기 */
+.en-stage{contain:layout paint;isolation:isolate}
+.en-play .ch-beam{filter:none;opacity:.32}
+.en-play .ch-float{filter:none}
+.en-play .ch-main .ch-img,.en-play .ch-av[data-mood] .ch-main .ch-img.on{filter:none}
+.en-canvas{will-change:transform}
+/* 느린 기기 자동 가벼운 모드 */
+.en-lite .ch-beam,.en-lite .ch-laser,.en-lite .ch-float,.en-lite .ch-petal,.en-lite .ch-crowd,.en-lite .ch-twinkle,.en-lite .ch-p{display:none!important}
+.en-lite .ch-main .ch-dance{animation:none!important}

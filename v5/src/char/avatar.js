@@ -298,7 +298,13 @@ export function createAvatar(el, opts = {}) {
     if (st.view === 'mini' || st.mood !== 'hype') return;
     hypeTimer = setInterval(() => { if (!document.hidden) { spawn('confetti', ITEM_BY_ID[st.equip.light]?.shape === 'rainbow' ? 6 : 3); spawn('heart', 1); } }, 1400);
   }
-  function bump(cls, ms) { root.classList.remove(cls); void root.offsetWidth; root.classList.add(cls); setTimeout(() => root.classList.remove(cls), ms); }
+  // 흔들기 효과: 강제 레이아웃(offsetWidth) 없이 다음 프레임에 다시 붙임 (누를 때마다 버벅임 방지)
+  const bumpT = {};
+  function bump(cls, ms) {
+    if (bumpT[cls]) return;               // 이미 흔드는 중이면 겹치지 않음
+    root.classList.remove(cls);
+    requestAnimationFrame(() => { root.classList.add(cls); bumpT[cls] = setTimeout(() => { root.classList.remove(cls); bumpT[cls] = 0; }, ms); });
+  }
 
   // ── 위치 조정(상점). 드래그=이동, 두 손가락/휠=크기
   const ptrs = new Map(); let drag = null;
