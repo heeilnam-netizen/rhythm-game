@@ -308,6 +308,18 @@ async function getGhFile(auth, filePath) {
   return { sha: data.sha || null, text: data.content ? fromBase64Utf8(data.content) : '' };
 }
 
+/** 큰 파일 원본 내용(1MB 넘어도 받음). 실패하면 '' */
+async function getGhRaw(auth, filePath) {
+  try {
+    const url = `https://api.github.com/repos/${auth.repo}/contents/${filePath}?ref=${encodeURIComponent(auth.branch || 'main')}`;
+    const res = await fetch(url, { headers: { ...ghHeaders(auth.token), Accept: 'application/vnd.github.raw' } });
+    return res.ok ? await res.text() : '';
+  } catch { return ''; }
+}
+async function remoteVersionStamp(auth) {
+  try { const f = await getGhFile(auth, 'version.json'); return f.text ? (Date.parse(JSON.parse(f.text).build) || 0) : 0; } catch { return 0; }
+}
+
 async function putGhFile(auth, filePath, textContent, message, sha = null) {
   const body = {
     message,
@@ -383,10 +395,16 @@ export async function pushGhDeploy(onStage) {
   const htmlText = res?.ok ? await res.text() : '';
   if (!htmlText || !/<meta name="kbrg-build"/.test(htmlText)) return { ok: true, count: libRes.count, html: 'skip-nofile' };
   onStage?.('게임 파일 확인 중…');
+  // 깃허브 API는 1MB 넘는 파일 내용을 주지 않음(게임 파일은 2.7MB) → 원본(raw)으로 받고, version.json 도 함께 봄
   const remoteHtml = await getGhFile(auth, 'index.html');
-  if (buildStamp(remoteHtml.text) >= buildStamp(htmlText)) return { ok: true, count: libRes.count, html: 'skip-older' };
+  const remoteStamp = Math.max(buildStamp(remoteHtml.text), buildStamp(await getGhRaw(auth, 'index.html')), await remoteVersionStamp(auth));
+  const mine = buildStamp(htmlText);
+  // 깃허브 쪽 버전을 확인하지 못했거나 같거나 더 새것이면 절대 덮어쓰지 않음
+  if (!remoteStamp || remoteStamp >= mine) return { ok: true, count: libRes.count, html: 'skip-older' };
   onStage?.('게임 파일 올리는 중…');
   await putGhFile(auth, 'index.html', htmlText, 'Deploy index.html (PC 실행기)', remoteHtml.sha);
+  const ver = await getGhFile(auth, 'version.json').catch(() => ({ sha: null }));
+  await putGhFile(auth, 'version.json', JSON.stringify({ build: new Date(mine).toISOString() }), 'Deploy version.json (PC 실행기)', ver.sha).catch(() => {});
   return { ok: true, count: libRes.count, html: 'uploaded' };
 }
 
