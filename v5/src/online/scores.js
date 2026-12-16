@@ -68,6 +68,16 @@ function talk(url, msgs, { onEvent, timeoutMs = 4000, waitOk = 0 } = {}) {
   });
 }
 
+const DEVICES = ['pc', 'tablet', 'phone'];
+/** 지금 기기 종류: 손가락 화면이면 짧은 변이 600px 미만은 휴대폰, 아니면 태블릿. 마우스면 PC */
+export function deviceKind() {
+  try {
+    if (!matchMedia('(pointer: coarse)').matches) return 'pc';
+    return Math.min(screen.width, screen.height) < 600 ? 'phone' : 'tablet';
+  } catch { return 'pc'; }
+}
+export const DEVICE_LABEL = { pc: 'PC', tablet: '태블릿', phone: '휴대폰', unknown: '기기 모름' };
+
 function entryFromEvent(ev) {
   try {
     const c = JSON.parse(ev.content);
@@ -77,8 +87,45 @@ function entryFromEvent(ev) {
       name: String(c.name || '?').slice(0, 20), char: String(c.char || '').slice(0, 20),
       score: Math.round(c.score), rank: /^[SABCD]$/.test(c.rank) ? c.rank : 'D', acc: +c.acc || 0, combo: +c.combo || 0,
       title: String(c.title || '').slice(0, 80), at: (+ev.created_at || 0) * 1000,
+      ...(DEVICES.includes(c.dev) ? { dev: c.dev } : {}), ...(c.speed >= 1 && c.speed <= 4 ? { speed: +c.speed } : {}),
     };
   } catch { return null; }
+}
+
+/** 점수판 이름에서 곡·난이도·건반 수 꺼내기 (옛 점수판 이름도) */
+export function parseBoard(board) {
+  const m = /^(original:[^:]+|youtube:[A-Za-z0-9_-]{11}):(easy|normal|hard):(5|7)k/.exec(board || '');
+  return m ? { song: m[1], diff: m[2], keys: +m[3] } : null;
+}
+/** 환산 점수 = 점수 × 난이도 × 건반 수 × 기기 가중치 */
+export function weightedScore(e, w) {
+  const b = parseBoard(e.board); if (!b) return e.score;
+  const f = (w[b.diff] ?? 1) * (w['k' + b.keys] ?? 1) * (w[e.dev || 'unknown'] ?? 1);
+  return Math.round(e.score * f);
+}
+/** 모든 곡의 통합 순위. rank = { w, mode }. 돌려줌: [{ song, title, lastAt, rows:[{ ...entry, diff, keys, wscore, others? }] }] */
+export async function loadSongRankings(rank) {
+  const { all } = await loadTops();
+  const bySong = new Map();
+  for (const e of all) {
+    const b = parseBoard(e.board); if (!b) continue;
+    const x = { ...e, diff: b.diff, keys: b.keys, wscore: weightedScore(e, rank.w) };
+    if (!bySong.has(b.song)) bySong.set(b.song, []);
+    bySong.get(b.song).push(x);
+  }
+  const out = [];
+  for (const [song, list] of bySong) {
+    list.sort((a, b) => b.wscore - a.wscore || b.score - a.score || a.at - b.at);
+    let rows = list;
+    if (rank.mode !== 'all') {
+      const seen = new Map();
+      rows = [];
+      for (const e of list) { const o = seen.get(e.id); if (o) o.others.push(e); else { const r = { ...e, others: [] }; seen.set(e.id, r); rows.push(r); } }
+    }
+    const latest = list.reduce((a, b) => (b.at > a.at ? b : a));
+    out.push({ song, title: latest.title || song, lastAt: latest.at, rows });
+  }
+  return out.sort((a, b) => b.lastAt - a.lastAt);
 }
 
 // 같은 사람·같은 점수판은 최고 점수 하나만
@@ -155,7 +202,7 @@ export async function submitScore(result, profile) {
   const mine = storage.get(KEY_MINE, {}) || {};
   const k = board + '|' + profile.id;
   const prev = mine[k];
-  const entry = { id: myId, board, name: profile.name || '?', char: profile.character || '', score: Math.round(result.score), rank: result.rank, acc: result.accuracy, combo: result.maxCombo, title: result.title || '', at: Date.now() };
+  const entry = { id: myId, board, name: profile.name || '?', char: profile.character || '', score: Math.round(result.score), rank: result.rank, acc: result.accuracy, combo: result.maxCombo, title: result.title || '', at: Date.now(), dev: deviceKind(), ...(result.speed ? { speed: +result.speed } : {}) };
   // 이름이 바뀌었으면 같은 점수라도 다시 올림
   if (prev && prev.score >= entry.score && prev.name === entry.name) return { board, entry: prev, improved: false };
   const best = prev && prev.score > entry.score ? { ...prev, name: entry.name, char: entry.char } : entry;
@@ -164,7 +211,7 @@ export async function submitScore(result, profile) {
   const ev = await signEvent({
     kind: KIND, pubkey: s.pubkey, created_at: Math.floor(Date.now() / 1000),
     tags: [['d', `${TAG_ALL}:${board}:${profile.id}`], ['t', TAG_ALL], ['t', `${TAG_ALL}-${board}`]],
-    content: JSON.stringify({ v: 1, board, pid: profile.id, name: best.name, char: best.char, score: best.score, rank: best.rank, acc: best.acc, combo: best.combo, title: best.title }),
+    content: JSON.stringify({ v: 1, board, pid: profile.id, name: best.name, char: best.char, score: best.score, rank: best.rank, acc: best.acc, combo: best.combo, title: best.title, ...(best.dev ? { dev: best.dev } : {}), ...(best.speed ? { speed: best.speed } : {}) }),
   }, s);
   await Promise.all(relays().map((url) => talk(url, [['EVENT', ev]], { waitOk: 1, timeoutMs: 5000 })));
   return { board, entry: best, improved: best === entry };

@@ -6,6 +6,9 @@ import { achievementProgress } from '../data/rewards.js';
 import { charById } from './catalog.js';
 import { createAvatar } from './avatar.js';
 import { renderCharacterPicker } from './components.js';
+import { seg } from '../ui/common.js';
+import { renderSongRankings } from '../ui/ranking.js';
+import { myEntryId } from '../online/scores.js';
 
 const fmt = (n) => Math.round(+n || 0).toLocaleString('ko-KR');
 const DIFF = { easy: '쉬움', normal: '보통', hard: '어려움' };
@@ -13,9 +16,24 @@ const TYPE = { original: '', file: '내 노래(파일)', youtube: '유튜브' };
 
 export const recordsScreen = {
   tab: 'records',
-  mount(el) {
+  mount(el, params = {}) {
     const p = Profiles.current();
     if (!p) { go('profiles', {}, { replace: true }); return; }
+    // 위쪽 탭: 내 기록 / 곡별 순위(모든 사람)
+    const mineBox = h('div', { class: 'ch-rec-tab' });
+    const rankBody = h('div');
+    const rankBox = h('div', { class: 'ch-rec-tab' }, h('div', { class: 'ch-page' }, h('section', { class: 'card' }, h('h2', null, '곡별 순위 (모든 사람)'), rankBody)));
+    let rankDrawn = false;
+    const showTab = (v) => {
+      mineBox.hidden = v !== 'mine'; rankBox.hidden = v !== 'rank';
+      if (v === 'rank' && !rankDrawn) { rankDrawn = true; renderSongRankings(rankBody, { me: myEntryId(p) }); }
+    };
+    const first = params.tab === 'rank' ? 'rank' : 'mine';
+    el.append(
+      h('div', { class: 'ch-page ch-rec-tabbar' },
+        seg({ label: '기록 보기', value: first, options: [{ value: 'mine', label: '내 기록' }, { value: 'rank', label: '곡별 순위' }], onChange: showTab })),
+      mineBox, rankBox);
+    el = mineBox; // 아래 '내 기록' 내용은 이 탭 안에 그림
     const lv = levelFromXp(p.xp);
     const recs = Object.entries(p.records).map(([k, r]) => ({ k, ...r })).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
     const ach = achievementProgress(p);
@@ -45,6 +63,7 @@ export const recordsScreen = {
             h('b', null, a.title, ' ', h('span', { class: 'ch-price' }, `★${a.stars}`)),
             h('small', null, a.desc),
             !a.done && a.prog ? h('div', { class: 'ch-bar' }, h('i', { style: { width: Math.min(100, a.prog[0] / a.prog[1] * 100).toFixed(0) + '%' } })) : null)))))));
+    showTab(first);
   },
 };
 function stat(label, v) { return h('div', { class: 'ch-stat' }, h('small', null, label), h('b', null, v)); }

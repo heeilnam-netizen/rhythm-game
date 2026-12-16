@@ -5,7 +5,7 @@
 //  3) 정적 파일 (./yt-library.json) — GitHub Pages 배포 시 읽기 전용 공유 목록
 import { packEnv, unpackEnv } from './analyze.js';
 import { storage } from '../core/storage.js';
-import { applyChartConfig, setLocalChartConfig, cleanDiffAll } from './chartconfig.js';
+import { applyChartConfig, setLocalChartConfig, cleanDiffAll, cleanRank } from './chartconfig.js';
 import { PUBLIC_URL } from '../online/code.js';
 
 const DB_NAME = 'sb5-yt-library';
@@ -370,7 +370,7 @@ export async function fetchGhLibrary(auth = getGhAuth()) {
 
 function newerConfig(a, b) {
   const ok = (c) => c && ([1, 2, 3].includes(+c.hardStyle) || (c.diff && typeof c.diff === 'object'));
-  const norm = (c) => ({ hardStyle: [1, 2, 3].includes(+c.hardStyle) ? +c.hardStyle : 1, ...(c.diff ? { diff: cleanDiffAll(c.diff) } : {}), updatedAt: +c.updatedAt || 0 });
+  const norm = (c) => ({ hardStyle: [1, 2, 3].includes(+c.hardStyle) ? +c.hardStyle : 1, ...(c.diff ? { diff: cleanDiffAll(c.diff) } : {}), ...(c.rank ? { rank: cleanRank(c.rank) } : {}), updatedAt: +c.updatedAt || 0 });
   if (!ok(a)) return ok(b) ? norm(b) : null;
   if (!ok(b)) return norm(a);
   return norm((+b.updatedAt || 0) > (+a.updatedAt || 0) ? b : a);
@@ -387,6 +387,13 @@ export async function setSharedDiffConfig(diff) {
   if (!isAdmin()) throw new Error('관리자 로그인이 필요해요.');
   setLocalChartConfig({ diff });
   return pushGhLibrary(null, '난이도 설정 변경(보통·어려움)');
+}
+
+/** 관리자: 곡별 통합 순위 가중치·목록 방식 저장 → 모두에게 */
+export async function setSharedRankConfig(rank) {
+  if (!isAdmin()) throw new Error('관리자 로그인이 필요해요.');
+  setLocalChartConfig({ rank });
+  return pushGhLibrary(null, '순위 가중치 설정 변경');
 }
 
 export async function pushGhLibrary(songsList = null, message = 'Update yt-library.json', replace = false) {

@@ -868,6 +868,7 @@ class Game {
       keys: this.keys, gauge: r.gauge, bpm: this.chart.bpm, gameOver,
       hardStyle: this.difficulty === 'hard' && s.type !== 'original' ? (s.hardStyle || chartStyle()) : 0,
       chartSig: this.difficulty !== 'easy' ? diffSig(this.diffCfg) : '',
+      speed: +this.settings.speed || 2,
     };
     this.result = result;
     this.setPhase('ended');

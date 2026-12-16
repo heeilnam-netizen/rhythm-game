@@ -433,6 +433,35 @@ body.shell-off #shellHeader,body.shell-off #shellTabs{display:none}
 .ui-lb-gap{text-align:center;opacity:.6}
 .ui-lb-sum{font-weight:700;margin:4px 0}
 .ui-song-top{font-size:.78em;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 곡별 통합 순위 */
+.ch-rec-tabbar{padding-bottom:0}
+.ui-rk-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.ui-rk-wl summary{cursor:pointer}
+.ui-rk-songs{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.ui-rk-song{border-radius:14px;background:rgba(255,255,255,.04);border:1px solid var(--line,rgba(190,176,255,.16))}
+.ui-rk-song>summary{cursor:pointer;list-style:none;display:flex;flex-direction:column;gap:2px;padding:10px 12px}
+.ui-rk-song>summary::-webkit-details-marker{display:none}
+.ui-rk-song[open]>summary{border-bottom:1px solid var(--line,rgba(190,176,255,.16))}
+.ui-rk-title{font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ui-rk-sum{display:flex;justify-content:space-between;gap:8px;font-size:.88em;opacity:.9}
+.ui-rk-mine{white-space:nowrap;opacity:.85}
+.ui-rk-list{list-style:none;margin:0;padding:6px;display:flex;flex-direction:column;gap:4px}
+.ui-rk-row{display:grid;grid-template-columns:2em minmax(0,1fr) auto auto;align-items:start;gap:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.05)}
+.ui-rk-row.is-me{background:rgba(255,95,200,.22);outline:1px solid rgba(255,140,220,.6)}
+.ui-rk-row.is-sub{background:rgba(255,255,255,.03)}
+.ui-rk-row .ui-lb-pos{padding-top:2px}
+.ui-rk-who{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ui-rk-opts{display:flex;flex-wrap:wrap;gap:4px}
+.ui-rk-chip{font-size:.72em;font-weight:700;padding:1px 7px;border-radius:999px;background:rgba(160,140,255,.22);white-space:nowrap}
+.ui-rk-chip.is-easy{background:rgba(80,200,140,.28)}
+.ui-rk-chip.is-normal{background:rgba(90,150,255,.3)}
+.ui-rk-chip.is-hard{background:rgba(255,90,120,.32)}
+.ui-rk-chip.is-dim{background:rgba(255,255,255,.1);opacity:.85}
+.ui-rk-raw{font-size:.75em;opacity:.75}
+.ui-rk-w{font-variant-numeric:tabular-nums;font-size:1.05em;padding-top:1px}
+.ui-rk-more{align-self:flex-start;margin-top:2px}
+.ui-rk-others .ui-rk-list{padding:4px 0 0}
+.ui-rk-others .ui-rk-row{grid-template-columns:0 minmax(0,1fr) auto auto}
 /* 새 버전 알림 */
 .upd-bar{position:fixed;z-index:9999;left:50%;transform:translateX(-50%);bottom:max(12px,env(safe-area-inset-bottom));display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-radius:14px;background:rgba(20,14,60,.95);border:1px solid rgba(255,255,255,.2);color:#fff;font-weight:700;box-shadow:0 8px 30px rgba(0,0,0,.5);max-width:calc(100% - 24px)}
 /* 관리자: 난이도 자세히 */

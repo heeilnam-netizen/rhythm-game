@@ -1,6 +1,6 @@
 // 사이트 자동 배포: node tools/deploy-site.mjs [-m "커밋 메시지"] [--dry] [--site=경로]
 //   (npm run deploy -- -m "...")
-// 사이트 저장소(기본: 이 폴더 옆 rhythm-game-site)를 최신으로 받고, 곡 목록을 가져오고, 빌드해서
+// 사이트 저장소(기본: 이 폴더 안 site/)를 최신으로 받고, 곡 목록을 가져오고, 빌드해서
 // index.html·version.json·v5/ 소스·PC 실행기 zip 을 맞춘 뒤 커밋·push 하고, 사이트에 반영됐는지 확인한다.
 // - 게임 내용이 그대로면 index.html·version.json 은 건드리지 않는다(업데이트 알림이 괜히 뜨지 않게).
 // - --dry: 커밋·push 없이 준비만.
@@ -11,7 +11,7 @@ const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1
 const DRY = args.includes('--dry');
 const MSG = opt('-m');
 const P = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const S = path.resolve(args.find((a) => a.startsWith('--site='))?.slice(7) || path.join(P, '..', 'rhythm-game-site'));
+const S = path.resolve(args.find((a) => a.startsWith('--site='))?.slice(7) || path.join(P, 'site'));
 const SITE_URL = 'https://heeilnam-netizen.github.io/rhythm-game/';
 
 const run = (cmd, a, cwd = P) => execFileSync(cmd, a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });

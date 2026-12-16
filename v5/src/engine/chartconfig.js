@@ -48,9 +48,37 @@ export function cleanDiffAll(x) {
   return { normal: cleanDiff(x?.normal, DEFAULT_DIFF.normal), hard: cleanDiff(x?.hard, DEFAULT_DIFF.hard) };
 }
 
+// ───────── 곡별 통합 순위: 환산 점수 = 점수 × 난이도 × 건반 수 × 기기 가중치 (관리자가 정해 모두 공유)
+export const RANK_WEIGHTS = [
+  { k: 'easy', label: '쉬움', group: '난이도' }, { k: 'normal', label: '보통', group: '난이도' }, { k: 'hard', label: '어려움', group: '난이도' },
+  { k: 'k5', label: '5건반', group: '건반 수' }, { k: 'k7', label: '7건반', group: '건반 수' },
+  { k: 'pc', label: 'PC', group: '기기' }, { k: 'tablet', label: '태블릿', group: '기기' }, { k: 'phone', label: '휴대폰', group: '기기' },
+  { k: 'unknown', label: '기기 모름', group: '기기', hint: '기기를 기록하기 전(2026-12-16 이전)의 점수' },
+];
+export const RANK_W_MIN = 0.5; export const RANK_W_MAX = 2; export const RANK_W_STEP = 0.05;
+export const RANK_PRESETS = {
+  mid: { name: '보통 차이', w: { easy: 0.8, normal: 1, hard: 1.25, k5: 1, k7: 1.1, pc: 1, tablet: 0.95, phone: 0.9, unknown: 1 } },
+  big: { name: '큰 차이', w: { easy: 0.7, normal: 1, hard: 1.4, k5: 1, k7: 1.2, pc: 1, tablet: 0.9, phone: 0.8, unknown: 1 } },
+  small: { name: '작은 차이', w: { easy: 0.9, normal: 1, hard: 1.1, k5: 1, k7: 1.05, pc: 1, tablet: 1, phone: 0.95, unknown: 1 } },
+  none: { name: '가중치 없음', w: { easy: 1, normal: 1, hard: 1, k5: 1, k7: 1, pc: 1, tablet: 1, phone: 1, unknown: 1 } },
+};
+export const RANK_MODES = { best: '사람마다 최고 1개', all: '모든 기록' };
+export const DEFAULT_RANK = { w: { ...RANK_PRESETS.mid.w }, mode: 'best' };
+export function cleanRank(r) {
+  const w = {};
+  for (const f of RANK_WEIGHTS) {
+    const v = Number(r?.w?.[f.k]);
+    w[f.k] = Number.isFinite(v) ? Math.min(RANK_W_MAX, Math.max(RANK_W_MIN, Math.round(v / RANK_W_STEP) * RANK_W_STEP)) : DEFAULT_RANK.w[f.k];
+    w[f.k] = +w[f.k].toFixed(2);
+  }
+  return { w, mode: r?.mode === 'all' ? 'all' : 'best' };
+}
+
 const KEY = 'chart-config';
 let cfg = { hardStyle: 1, ...(storage.get(KEY, null) || {}) };
 const valid = (n) => [1, 2, 3].includes(+n);
+/** 곡별 통합 순위 설정(가중치·목록 방식) */
+export function rankConfig() { return cleanRank(cfg.rank); }
 
 export function chartStyle() { return valid(cfg.hardStyle) ? +cfg.hardStyle : 1; }
 /** 보통·어려움 자세한 설정 (모두 공유) */
@@ -67,12 +95,12 @@ export function diffSig(d) {
 export function applyChartConfig(c) {
   if (!c || !(valid(c.hardStyle) || c.diff)) return;
   if ((+c.updatedAt || 0) < (+cfg.updatedAt || 0)) return;
-  cfg = { hardStyle: valid(c.hardStyle) ? +c.hardStyle : chartStyle(), ...(c.diff ? { diff: cleanDiffAll(c.diff) } : {}), updatedAt: +c.updatedAt || 0 };
+  cfg = { hardStyle: valid(c.hardStyle) ? +c.hardStyle : chartStyle(), ...(c.diff ? { diff: cleanDiffAll(c.diff) } : {}), ...(c.rank ? { rank: cleanRank(c.rank) } : {}), updatedAt: +c.updatedAt || 0 };
   storage.set(KEY, cfg);
 }
 /** 이 기기에서 바로 바꾸기(관리자) */
 export function setLocalChartConfig(c) {
-  cfg = { hardStyle: valid(c.hardStyle) ? +c.hardStyle : chartStyle(), diff: c.diff ? cleanDiffAll(c.diff) : diffConfig(), updatedAt: Date.now() };
+  cfg = { hardStyle: valid(c.hardStyle) ? +c.hardStyle : chartStyle(), diff: c.diff ? cleanDiffAll(c.diff) : diffConfig(), rank: c.rank ? cleanRank(c.rank) : rankConfig(), updatedAt: Date.now() };
   storage.set(KEY, cfg);
   return { ...cfg };
 }

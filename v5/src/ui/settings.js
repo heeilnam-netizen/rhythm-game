@@ -3,7 +3,7 @@ import { h } from '../core/dom.js';
 import { go, toast } from '../core/router.js';
 import { profile, getSettings, saveSettings, seg, stepper, toggle, page, setPref } from './common.js';
 import * as YtLib from '../engine/ytlibrary.js';
-import { diffConfig, DIFF_FIELDS, DIFF_PRESETS, CHORD_LEVELS } from '../engine/chartconfig.js';
+import { diffConfig, DIFF_FIELDS, DIFF_PRESETS, CHORD_LEVELS, rankConfig, RANK_WEIGHTS, RANK_PRESETS, RANK_MODES, RANK_W_MIN, RANK_W_MAX, RANK_W_STEP } from '../engine/chartconfig.js';
 import { buildCustomChart } from '../engine/chart.js';
 import { ORIGINAL_SONGS, buildOriginalChart } from '../engine/songs.js';
 import { icon } from './icons.js';
@@ -112,12 +112,50 @@ export const settingsScreen = {
           updDirty(); renderPreview();
         };
         renderStyle();
+        // 곡별 통합 순위: 가중치·목록 방식(모두에게 적용, 예전 기록도 바로 다시 줄 세움)
+        const rankBox = h('div');
+        let rDraft = rankConfig();
+        const rSaveBtn = h('button', { type: 'button', class: 'btn btn-sm btn-primary' }, '모두에게 저장');
+        const rResetBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, '저장된 값으로 되돌리기');
+        const rDirty = h('span', { class: 'ui-hint', style: 'margin:0' });
+        const rSame = () => JSON.stringify(rDraft) === JSON.stringify(rankConfig());
+        const rUpd = () => { const d = !rSame(); rSaveBtn.disabled = !d; rResetBtn.disabled = !d; rDirty.textContent = d ? '바꾼 내용이 아직 저장되지 않았어요.' : '저장된 설정이에요.'; };
+        rSaveBtn.addEventListener('click', async () => {
+          rSaveBtn.disabled = true; rSaveBtn.textContent = '저장 중…';
+          try { await YtLib.setSharedRankConfig(rDraft); toast('순위 가중치를 저장했어요. 다른 기기는 새로고침하면 적용돼요.', { kind: 'good' }); }
+          catch (e) { toast(e?.message || '저장하지 못했어요.', { kind: 'warn' }); }
+          rSaveBtn.textContent = '모두에게 저장'; rDraft = rankConfig(); renderRank();
+        });
+        rResetBtn.addEventListener('click', () => { rDraft = rankConfig(); renderRank(); });
+        const renderRank = () => {
+          const groups = {};
+          for (const f of RANK_WEIGHTS) (groups[f.group] = groups[f.group] || []).push(f);
+          rankBox.replaceChildren(
+            h('h3', { class: 'ui-label-sm', style: 'margin:16px 0 6px' }, '곡별 순위 (모든 사람에게 적용)'),
+            h('p', { class: 'ui-hint', style: 'margin:0 0 6px' }, '기록 → 곡별 순위에서는 난이도·건반 수·기기가 달라도 한 곡에서 함께 겨뤄요. 환산 점수 = 점수 × 난이도 × 건반 수 × 기기 가중치. 저장하면 예전 기록도 바로 다시 줄을 세워요.'),
+            h('div', { class: 'ui-diffcfg card' },
+              h('div', { class: 'ui-set-row ui-diffcfg-row' }, h('div', { class: 'ui-set-text' }, h('b', null, '목록 방식'), h('small', null, '한 사람이 여러 설정으로 기록했을 때')),
+                seg({ label: '목록 방식', value: rDraft.mode, options: Object.entries(RANK_MODES).map(([value, label]) => ({ value, label })), onChange: (v) => { rDraft.mode = v; rUpd(); } })),
+              h('div', { class: 'ui-btn-row', style: 'margin:8px 0;flex-wrap:wrap' },
+                h('span', { class: 'ui-hint', style: 'margin:0 4px 0 0' }, '가중치 빠른 선택:'),
+                ...Object.entries(RANK_PRESETS).map(([id, pr]) => h('button', { type: 'button', class: 'btn btn-sm btn-ghost', 'data-rank-preset': id, onclick: () => { rDraft = { ...rDraft, w: { ...pr.w } }; renderRank(); } }, pr.name))),
+              ...Object.entries(groups).flatMap(([g, fs]) => [
+                h('h4', { class: 'ui-label-sm', style: 'margin:8px 0 0' }, g),
+                ...fs.map((f) => h('div', { class: 'ui-set-row ui-diffcfg-row', 'data-weight': f.k },
+                  h('div', { class: 'ui-set-text' }, h('b', null, f.label), f.hint ? h('small', null, f.hint) : null),
+                  stepper({ label: f.label + ' 가중치', value: rDraft.w[f.k], min: RANK_W_MIN, max: RANK_W_MAX, step: RANK_W_STEP, format: (v) => '×' + v.toFixed(2), onChange: (v) => { rDraft.w[f.k] = +v.toFixed(2); rUpd(); } }))),
+              ])),
+            h('div', { class: 'ui-btn-row', style: 'margin:8px 0;flex-wrap:wrap;align-items:center' }, rSaveBtn, rResetBtn, rDirty));
+          rUpd();
+        };
+        renderRank();
         ghGroup.replaceChildren(
           h('h2', { class: 'ui-set-h' }, '관리자 (악보 올리기)'),
           row('online', `@${auth.user} 관리자로 로그인됨`, (days != null ? (days <= 14 ? `⚠ 열쇠(토큰)가 ${Math.max(0, days)}일 뒤 끝나요. 새로 만들어 다시 로그인해 주세요. · ` : `열쇠 남은 기간 ${days}일 · `) : '') + '악보 목록(PC 실행기에서는 게임 파일도)을 올려요.', null),
           h('div', { class: 'ui-btn-row', style: 'margin:4px 0 8px' }, syncBtn, bkBtn, outBtn),
           row('music', '자동 업로드', '유튜브 곡을 분석하거나 지울 때마다 바로 GitHub에 반영해요.', toggle({ label: '자동 업로드', checked: auth.autoUpload !== false, onChange: (v) => YtLib.setGhAuth({ autoUpload: v }) })),
-          styleBox
+          styleBox,
+          rankBox
         );
       } else {
         const repoInp = h('input', { class: 'ui-input', id: 'ghRepo', type: 'text', value: auth.repo, placeholder: 'owner/repo', autocomplete: 'off' });

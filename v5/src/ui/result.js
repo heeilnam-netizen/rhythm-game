@@ -31,7 +31,8 @@ function scoreBoard(box, r, p) {
       h('h2', { class: 'ui-set-h' }, icon('trophy'), ' 점수판'),
       h('p', { class: 'ui-lb-sum' }, summary),
       h('ol', { class: 'ui-lb' }, top.map(line), myIdx >= 10 ? [h('li', { class: 'ui-lb-gap' }, '…'), line(rows[myIdx], myIdx)] : null),
-      h('p', { class: 'ui-hint' }, `같은 곡·난이도·건반 수(${r.keys}개)끼리 겨뤄요. 클리어한 점수만 올라가요.`));
+      h('p', { class: 'ui-hint' }, `같은 곡·난이도·건반 수(${r.keys}개)끼리 겨뤄요. 클리어한 점수만 올라가요. `,
+        h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => go('records', { tab: 'rank' }) }, '모든 설정 합친 곡별 순위 보기')));
   };
   (async () => {
     try { if (r.cleared) await Scores.submitScore(r, p); } catch (e) { console.warn('[score] submit', e); }
