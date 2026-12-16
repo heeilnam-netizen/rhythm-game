@@ -7,7 +7,9 @@ export { analyzeFile, measureTabAudio, TapTempo } from './analyze.js';
 export { parseYouTubeId, getVideoInfo, loadYouTubeApi } from './youtube.js';
 
 import { refreshChartConfig } from './chartconfig.js';
+import { installUpdateCheck } from './update.js';
 export function installEngine() {
   refreshChartConfig().catch(() => {});
+  installUpdateCheck();
   registerScreen('calibrate', calibrateScreen);
 }

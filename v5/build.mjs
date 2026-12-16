@@ -31,10 +31,12 @@ async function once() {
   const cssDir = path.join(root, 'src/styles');
   const css = fs.readdirSync(cssDir).filter(f => f.endsWith('.css')).sort().map(f => `/* ${f} */\n` + fs.readFileSync(path.join(cssDir, f), 'utf8')).join('\n');
   let html = fs.readFileSync(path.join(root, 'src/index.html'), 'utf8');
-  html = html.replace('<meta charset="utf-8">', () => `<meta charset="utf-8">\n<meta name="kbrg-build" content="${new Date().toISOString()}">`).replace('/*__CSS__*/', () => css).replace('/*__JS__*/', () => js.replace(/<\/script/gi, '<\\/script'));
+  const stamp = new Date().toISOString();
+  html = html.replace('<meta charset="utf-8">', () => `<meta charset="utf-8">\n<meta name="kbrg-build" content="${stamp}">`).replace('/*__CSS__*/', () => css).replace('/*__JS__*/', () => js.replace(/<\/script/gi, '<\\/script'));
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'game.html'), html);
   fs.writeFileSync(path.join(outDir, 'index.html'), html);
+  fs.writeFileSync(path.join(outDir, 'version.json'), JSON.stringify({ build: stamp }));   // 새 버전 알림용(작은 파일)
   console.log('built ' + path.relative(root, outDir) + '/game.html', (html.length / 1024).toFixed(0) + 'KB');
 }
 await once();

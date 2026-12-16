@@ -433,3 +433,5 @@ body.shell-off #shellHeader,body.shell-off #shellTabs{display:none}
 .ui-lb-gap{text-align:center;opacity:.6}
 .ui-lb-sum{font-weight:700;margin:4px 0}
 .ui-song-top{font-size:.78em;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 새 버전 알림 */
+.upd-bar{position:fixed;z-index:9999;left:50%;transform:translateX(-50%);bottom:max(12px,env(safe-area-inset-bottom));display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-radius:14px;background:rgba(20,14,60,.95);border:1px solid rgba(255,255,255,.2);color:#fff;font-weight:700;box-shadow:0 8px 30px rgba(0,0,0,.5);max-width:calc(100% - 24px)}
