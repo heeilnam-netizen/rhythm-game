@@ -213,8 +213,8 @@ class Game {
     this.holdStart = !!this.opts.holdStart;
     if (this.opts.startAtEpochMs) return this.startAt(this.opts.startAtEpochMs, this.opts.clockOffsetMs);
     if (this.holdStart) { this.showOverlay('wait', { text: '곧 시작해요' }); return; }
-    if (ctx.state !== 'running') return this.askTapToStart(() => this.startSynthAt(performance.now() + 1200));
-    this.startSynthAt(performance.now() + 1200);
+    if (ctx.state !== 'running') return this.askTapToStart(() => this.startSynthAt(performance.now() + 3000));
+    this.startSynthAt(performance.now() + 3000); // 3·2·1 뒤 시작
   }
   askTapToStart(fn) {
     this.setPhase('ready');
@@ -224,7 +224,7 @@ class Game {
   startSynthAt(P) {
     if (this.destroyed) return;
     const ctx = this.audioCtx;
-    if (ctx.state !== 'running') return this.askTapToStart(() => this.startSynthAt(Math.max(P, performance.now() + 1200)));
+    if (ctx.state !== 'running') return this.askTapToStart(() => this.startSynthAt(Math.max(P, performance.now() + 3000)));
     this.clock.sample();
     const startCtx = this.clock.outputCtxAt(P);
     this.clock.setStart(startCtx);
@@ -273,11 +273,11 @@ class Game {
   }
   outputLatency() { try { const c = getAudioContext(); return (c.outputLatency || 0); } catch { return 0; } }
   startFileLeadIn() {
-    const P = performance.now() + 1500;
+    const P = performance.now() + 3000; // 3·2·1 뒤 재생
     this.clock = { now: (p = performance.now()) => Math.min(0, (p - P) / 1000), sample() {}, pause() {} };
     this.setPhase('countdown'); this.showOverlay('count', {});
     this.startP = P;
-    this.leadTimer = setTimeout(() => this.playMedia(), 1500);
+    this.leadTimer = setTimeout(() => this.playMedia(), 3000);
     this.focusGame();
   }
   async playMedia() {
@@ -343,6 +343,28 @@ class Game {
       if (this.phase === 'waiting-media' && !this.ytPlaying()) this.showOverlay('yt', { text: '자동 재생이 막혔어요. 영상 가운데의 ▶ 버튼을 직접 눌러 주세요.', hint: true });
     }, 2500);
   }
+  /** 영상을 멈춘 채 3·2·1 을 센 뒤 재생. at=0 이면 처음부터(시작), null 이면 멈춘 자리에서 이어서 */
+  ytCountdown(at) {
+    this.ytCounted = true;
+    this.internalPause = true;
+    try { this.yt.pauseVideo(); if (at != null) this.yt.seekTo(at, true); } catch {}
+    const P0 = performance.now() + 3000;
+    this.countEndP = P0;
+    if (at != null) this.clock = { now: (p = performance.now()) => at + Math.min(0, (p - P0) / 1000), sample() {}, pause() {} };
+    this.ytBig = false; this.placeYt();
+    this.setPhase('countdown'); this.showOverlay('count', {});
+    this.focusGame();
+    clearTimeout(this.ytCountTimer);
+    this.ytCountTimer = setTimeout(() => {
+      if (this.destroyed || this.phase !== 'countdown') return;
+      this.internalPause = false;
+      this.ytStartAsked = performance.now();
+      this.setPhase('waiting-media');
+      try { this.yt.playVideo(); } catch {}
+      clearTimeout(this.ytBlockTimer);
+      this.ytBlockTimer = setTimeout(() => { if (this.phase === 'waiting-media' && !this.ytPlaying()) { this.ytBig = true; this.placeYt(); this.showOverlay('yt', { text: '영상의 ▶ 버튼을 눌러 주세요.', hint: true }); } }, 2500);
+    }, 3000);
+  }
   ytPlaying() { try { return this.yt.getPlayerState() === 1; } catch { return false; } }
   onYtState(st) {
     if (this.destroyed || this.finished) return;
@@ -368,13 +390,14 @@ class Game {
     const isAd = !!vid && vid !== this.song.videoId;
     if (this.phase === 'waiting-media') {
       if (st === 1 && yc.advancing && !isAd) {
-        // 본 영상이 흐르기 시작 → 동기화
-        this.clock = yc;
         clearTimeout(this.ytBlockTimer);
+        if (!this.ytCounted) { this.ytCountdown(0); return; } // 광고가 끝났거나 바로 재생돼도: 영상을 멈추고 3·2·1 뒤 시작
+        // 본 영상이 흐르기 시작 → 동기화
+        this.clock = yc; yc.events.length = 0;
         this.ytBig = false; this.placeYt();
         this.setPhase('playing'); this.hideOverlay();
         this.focusGame();
-      } else if (st === 1 && (isAd || !yc.advancing) && this.ytStartAsked) {
+      } else if (st === 1 && (isAd || (!yc.advancing && P - (this.ytStartAsked || 0) > 1500)) && this.ytStartAsked) {
         if (isAd || P - (yc.lastChangeP || P) > 900) this.showOverlay('yt', { text: '광고가 끝나면 자동으로 시작해요. 광고는 영상에서 직접 넘길 수 있어요.', hint: true });
       }
     } else if (this.phase === 'playing') {
@@ -570,7 +593,7 @@ class Game {
     const t = this.songTime(P);
     if (this.phase === 'countdown') {
       if (this.song.type === 'original') { if (t >= 0) { this.setPhase('playing'); this.hideOverlay(); } else this.updateCount(t); }
-      else this.updateCount(t);
+      else this.updateCount(this.countEndP && this.yt ? (P - this.countEndP) / 1000 : t);
     }
     if (this.phase === 'playing') {
       this.judge.advance(t - 0.025); // 이벤트 timeStamp 가 프레임보다 조금 이를 수 있어 25ms 늦게 정리
@@ -599,7 +622,7 @@ class Game {
   }
   updateCount(t) {
     if (this.ovMode !== 'count') return;
-    const n = Math.ceil(-t);
+    const n = Math.ceil(-t - 0.05);
     const txt = n >= 1 && n <= 5 ? String(n) : '';
     if (this.countTxt !== txt) { this.countTxt = txt; const b = this.ov.querySelector('.en-count'); if (b) b.textContent = txt || '시작!'; }
   }
@@ -793,7 +816,7 @@ class Game {
     try {
       if (this.song.type === 'original') { this.audioCtx?.suspend(); this.clock?.pause(); }
       else if (this.media) { this.media.pause(); this.clock?.pause?.(); clearTimeout(this.leadTimer); }
-      else if (this.yt) { if (!fromPlayer) this.yt.pauseVideo(); this.clock?.pause?.(); }
+      else if (this.yt) { if (!fromPlayer) this.yt.pauseVideo(); this.clock?.pause?.(); clearTimeout(this.ytCountTimer); }
     } catch {}
     this.setPhase('paused');
     this.showOverlay('pause', { text: fromPlayer ? '영상이 멈췄어요.' : '' });
@@ -811,14 +834,10 @@ class Game {
       this.internalPause = false;
       try { await this.media.play(); this.setPhase('playing'); } catch { this.setPhase('waiting-media'); this.showOverlay('tap', { text: '눌러서 이어 해요', button: '계속', onClick: () => this.resumeMedia() }); }
     } else if (this.yt) {
-      this.internalPause = false;
-      this.setPhase('waiting-media');
-      this.ytBig = true; this.placeYt();
-      try { this.yt.playVideo(); } catch {}
-      this.showOverlay('yt', { text: '영상이 다시 재생되면 이어져요.' });
-      this.ytStartAsked = performance.now();
-      clearTimeout(this.ytBlockTimer);
-      this.ytBlockTimer = setTimeout(() => { if (this.phase === 'waiting-media' && !this.ytPlaying()) this.showOverlay('yt', { text: '영상의 ▶ 버튼을 눌러 주세요.', hint: true }); }, 2000);
+      // 이어 할 때도 3·2·1 뒤 재생(처음 카운트 중이었다면 처음부터)
+      if (!this.ytCounted) { this.setPhase('waiting-media'); this.ytStart(); }
+      else this.ytCountdown(this.clock === this.ytClock ? null : 0);
+      return;
     }
     this.focusGame();
   }
@@ -881,7 +900,7 @@ class Game {
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
     clearInterval(this.logicTimer); clearInterval(this.stateTimer);
-    clearTimeout(this.leadTimer); clearTimeout(this.endTimer); clearTimeout(this.ytBlockTimer); clearTimeout(this.judgeHide);
+    clearTimeout(this.leadTimer); clearTimeout(this.endTimer); clearTimeout(this.ytBlockTimer); clearTimeout(this.ytCountTimer); clearTimeout(this.judgeHide);
     for (const [t, ty, fn, o] of this.listeners) t.removeEventListener(ty, fn, o);
     this.ro?.disconnect();
     this.stopSound();
