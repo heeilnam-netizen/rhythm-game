@@ -4,6 +4,8 @@
 // 시각은 언제나 time = firstBeat + beat * 60/bpm 로 계산한다. (오프셋을 두 번 더하는 문제가 구조적으로 없음)
 
 export const DIFFS = ['easy', 'normal', 'hard'];
+/** 난이도 이름 → 채보 규칙 단계. 예전보다 한 단계씩 어렵게: 쉬움=예전 보통, 보통=예전 어려움, 어려움=새 단계(expert) */
+export const TIER = { easy: 'normal', normal: 'hard', hard: 'expert' };
 
 export function mulberry32(a) {
   return function () {
@@ -97,12 +99,12 @@ export class LanePlacer {
   }
 }
 
-const DENSITY = { easy: 1.05, normal: 1.85, hard: 3.2 }; // 초당 노트(120BPM 기준)
-const GRID = { easy: 2, normal: 2, hard: 4 }; // 한 박을 몇 칸으로
-const CHORD_P = { easy: 0, normal: 0.04, hard: 0.12 };
-const LONG_P = { easy: 0.08, normal: 0.12, hard: 0.12 };
-const MINJACK = { easy: 0.50, normal: 0.34, hard: 0.21 };
-const SIMUL = { easy: 1, normal: 2, hard: 3 };
+const DENSITY = { easy: 1.05, normal: 1.85, hard: 3.2, expert: 4.6 }; // 초당 노트(120BPM 기준)
+const GRID = { easy: 2, normal: 2, hard: 4, expert: 4 }; // 한 박을 몇 칸으로
+const CHORD_P = { easy: 0, normal: 0.04, hard: 0.12, expert: 0.22 };
+const LONG_P = { easy: 0.08, normal: 0.12, hard: 0.12, expert: 0.1 };
+const MINJACK = { easy: 0.50, normal: 0.34, hard: 0.21, expert: 0.16 };
+const SIMUL = { easy: 1, normal: 2, hard: 3, expert: 3 };
 
 /**
  * 내 노래 채보: (BPM, 첫 박) 격자에 맞추고, 온셋 강도(env)가 있으면 강한 자리부터 고른다.
@@ -113,6 +115,7 @@ export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = '
   if (Array.isArray(precomputedNotes) && precomputedNotes.length) {
     return finalizeChart({ bpm, firstBeat, keys, difficulty, notes: precomputedNotes, lengthSec });
   }
+  const label = difficulty; difficulty = TIER[label] || 'hard';   // 아래는 규칙 단계로 계산, 결과에는 원래 이름
   const spb = 60 / bpm;
   // 너무 빠르거나 느린 BPM 은 격자를 바꿔 손으로 칠 수 있게
   let beatScale = 1;
@@ -132,7 +135,7 @@ export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = '
   }
   // 악기별 분리 정보가 있으면(새 분석) 실제 드럼·보컬 타격으로 채보
   if (env && env.kick && env.snare && env.pitch) {
-    return buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rng, musicSpans, startT, endT, unit, beatScale, hardStyle });
+    return buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label, keys, env, rng, musicSpans, startT, endT, unit, beatScale, hardStyle });
   }
   let nps = DENSITY[difficulty] * Math.min(1.35, Math.max(0.8, Math.sqrt(bpm * beatScale / 120)));
   if (keys === 5) nps *= 0.85;
@@ -187,7 +190,7 @@ export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = '
   chosen.sort((a, b) => a.k - b.k);
 
   // 레인 배치 + 롱노트 + 동시치기
-  const placer = new LanePlacer(keys, { minJackSec: Math.max(MINJACK[difficulty], step * 0.99), maxSimul: SIMUL[difficulty] - (keys === 5 && difficulty === 'hard' ? 1 : 0), rng });
+  const placer = new LanePlacer(keys, { minJackSec: Math.max(MINJACK[difficulty], step * 0.99), maxSimul: SIMUL[difficulty] - (keys === 5 && (difficulty === 'hard' || difficulty === 'expert') ? 1 : 0), rng });
   const notes = [];
   let easyHoldUntil = -1;
   const melody = melodyLanes(env, chosen, keys);
@@ -214,7 +217,7 @@ export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = '
       if (l2 >= 0) { placer.commit(l2, x.t, 0, unit); notes.push({ beat: x.beat, lane: l2, len: 0 }); placer.cur = lane; }
     }
   }
-  return finalizeChart({ bpm, firstBeat, keys, difficulty, notes, lengthSec });
+  return finalizeChart({ bpm, firstBeat, keys, difficulty: label, notes, lengthSec });
 }
 
 // 멜로디에 맞춘 레인: 노트 자리의 주된 음높이를 앞뒤 8초 순위 + 직전 음과의 높낮이 윤곽으로 레인 번호 결정
@@ -410,6 +413,7 @@ const STREAM_CFG = {
   easy: { perBar: 2, chord: 9, hat: false, longMinBeats: 1.0, longP: 0.6, vocalW: 1.3, minGapBeats: 2 },
   normal: { perBar: 3, chord: 1.15, hat: false, longMinBeats: 1.0, longP: 0.45, vocalW: 1.25, minGapBeats: 1 },
   hard: { perBar: 4, chord: 0.95, hat: true, longMinBeats: 1.0, longP: 0.4, vocalW: 1.2, minGapBeats: 1 },
+  expert: { perBar: 4, chord: 0.8, hat: true, longMinBeats: 1.0, longP: 0.3, vocalW: 1.2, minGapBeats: 1 },
 };
 // 어려움 방식별 덧붙임: halves = 한 마디에 넣을 수 있는 반박 노트 수, chord/chordMax = 동시치기 기준·최대 개수
 const HARD_STYLE = {
@@ -449,9 +453,11 @@ class HandPlacer {
   }
 }
 
-function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rng, musicSpans, startT, endT, unit, beatScale, hardStyle = 1 }) {
+function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = difficulty, keys, env, rng, musicSpans, startT, endT, unit, beatScale, hardStyle = 1 }) {
   const cfg = { ...(STREAM_CFG[difficulty] || STREAM_CFG.normal), halves: 0, chordMax: difficulty === 'easy' ? 1 : 2 };
-  if (difficulty === 'hard') Object.assign(cfg, HARD_STYLE[hardStyle] || HARD_STYLE[1]);
+  // 관리자 방식(1·2·3)은 보통(hard 단계)·어려움(expert 단계)에 적용. 어려움은 그 위에 반박·동시치기를 더함
+  if (difficulty === 'hard' || difficulty === 'expert') Object.assign(cfg, HARD_STYLE[hardStyle] || HARD_STYLE[1]);
+  if (difficulty === 'expert') { cfg.halves = (cfg.halves || 0) + 2; cfg.chordMax = 3; cfg.chord = Math.max(0.6, cfg.chord - 0.15); cfg.halfThr = 1.35; }
   if (cfg.halves) cfg.minGapBeats = 0.5;
   const spb = 60 / bpm; const step = unit / 4; const R = env.rate; const t0 = env.t0 || 0;
   const idx = (t) => Math.round((t - t0) * R);
@@ -460,7 +466,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rn
   const w = Math.min(0.035, step * 0.45);
   const mel = env.melodyData || env.data;
   const tempo = bpm * beatScale; // 1분당 '채보 박' 수
-  const perBar = Math.max(1, Math.round(cfg.perBar * (tempo > 165 ? 0.75 : tempo < 90 ? 1.25 : 1) * (difficulty === 'hard' && tempo > 165 ? 1 : 1)));
+  const perBar = Math.max(1, Math.round(cfg.perBar * (tempo > 165 ? 0.75 : tempo < 90 ? 1.25 : 1) * (difficulty === 'expert' && tempo > 165 ? 4 / 3 : 1)));
 
   // 1) 16분 칸마다 악기별 세기(반복 찾기용) → 박마다 이벤트(노트 후보)
   const k0 = Math.ceil((startT - firstBeat) / step - 1e-9); const k1 = Math.floor((endT - firstBeat) / step + 1e-9);
@@ -473,7 +479,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rn
     const x = { k, t, inM: inMusic(musicSpans, t), kick: peak(env.kick, t, w), snare: peak(env.snare, t, w), hat: env.hat ? peak(env.hat, t, w) : 0, melR: peak(mel, t, w), pitch: pa, change };
     sub.set(k, x); all.push(x);
   }
-  if (!all.length) return finalizeChart({ bpm, firstBeat, keys, difficulty, notes: [], lengthSec });
+  if (!all.length) return finalizeChart({ bpm, firstBeat, keys, difficulty: label, notes: [], lengthSec });
   const norm = (key) => { const v = all.filter((x) => x.inM).map((x) => x[key]).filter((x) => x > 0).sort((a, b) => a - b); const q = v.length ? v[Math.floor(v.length * 0.9)] : 1; const d = q > 1e-9 ? q : 1; for (const x of all) x[key] = Math.min(2, x[key] / d); };
   ['kick', 'snare', 'hat', 'melR'].forEach(norm);
   for (const x of all) {
@@ -513,7 +519,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rn
     const hb = { bi: bi + 0.5, t: x.t, inM: true, pitch: x.pitch || pitchMed(x.t, x.t + unit * 0.3), ev: [] };
     for (const ty of types) {
       const v = Math.max(x[ty], ...near.map((y) => y[ty] * 0.7));
-      if (v < STREAM_THR[ty] * 1.8) continue;
+      if (v < STREAM_THR[ty] * (cfg.halfThr || 1.8)) continue;
       hb.ev.push({ type: ty, str: v, score: v * weight[ty] + rng() * 0.01 });
     }
     if (hb.ev.length) { hb.ev.sort((p, q) => q.score - p.score); halves.set(bi + 0.5, hb); }
@@ -643,5 +649,5 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, keys, env, rn
       if (bsrc >= 0) copyRange(bsrc, bs, 4); else makeBarRec(bs, bs + 4);
     }
   }
-  return finalizeChart({ bpm, firstBeat, keys, difficulty, notes, lengthSec });
+  return finalizeChart({ bpm, firstBeat, keys, difficulty: label, notes, lengthSec });
 }

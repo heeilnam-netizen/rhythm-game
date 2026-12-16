@@ -376,11 +376,11 @@ function newerConfig(a, b) {
   return { hardStyle: +x.hardStyle, updatedAt: +x.updatedAt || 0 };
 }
 
-/** 관리자: 어려움 방식 바꾸기 → 이 기기 바로 적용 + GitHub 에 올려 모두에게 */
+/** 관리자: 보통·어려움 방식 바꾸기 → 이 기기 바로 적용 + GitHub 에 올려 모두에게 */
 export async function setSharedHardStyle(n) {
   if (!isAdmin()) throw new Error('관리자 로그인이 필요해요.');
   setLocalChartConfig({ hardStyle: n });
-  const res = await pushGhLibrary(null, `어려움 방식 ${n}번으로 변경`);
+  const res = await pushGhLibrary(null, `보통·어려움 방식 ${n}번으로 변경`);
   return res;
 }
 

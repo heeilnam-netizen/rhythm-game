@@ -37,11 +37,12 @@ for (const s of lib.songs) {
   if (!s.packedEnv) continue;
   console.log(`# ${s.title} (${s.bpm} BPM)`);
   const env = unpackEnv(s.packedEnv); const spb = 60 / s.bpm;
-  const cases = []; for (const keys of [5, 7]) { cases.push([keys, 'easy', 1], [keys, 'normal', 1]); for (const st of [1, 2, 3]) cases.push([keys, 'hard', st]); }
+  const cases = []; for (const keys of [5, 7]) { cases.push([keys, 'easy', 1]); for (const st of [1, 2, 3]) cases.push([keys, 'normal', st], [keys, 'hard', st]); }
   for (const [keys, d, st] of cases) {
     const mk = () => buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat, lengthSec: s.lengthSec, difficulty: d, keys, seed: 7, env, hardStyle: st });
-    const tag = d === 'hard' ? `hard${st}` : d;
-    const grid = d === 'hard' && st !== 2 ? 2 : 1; const simulMax = d === 'easy' ? 1 : d === 'normal' ? 2 : st === 1 ? 2 : 3;
+    const tag = d === 'easy' ? d : `${d}${st}`;
+    // 새 난이도: 쉬움=예전 보통, 보통=예전 어려움(방식 적용), 어려움=더 어렵게(반박 항상, 동시치기 3)
+    const grid = d === 'hard' || (d === 'normal' && st !== 2) ? 2 : 1; const simulMax = d === 'easy' ? 2 : d === 'normal' ? (st === 1 ? 2 : 3) : 3;
     const ch = mk(); const ch2 = mk();
     const ns = ch.notes;
     const off = ns.filter((n) => { const b = (n.time - s.firstBeat) / spb * grid; return Math.abs(b - Math.round(b)) > 0.02; }).length;

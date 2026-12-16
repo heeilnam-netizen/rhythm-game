@@ -2,15 +2,15 @@
 // v4 의 3곡(네온 드라이브 124 / 미드나잇 스크래치 138 / 하이퍼 비트 158)과 음색·진행을 옮겨 오고,
 // 길이를 44마디(약 67~85초)로 늘리고, 채보를 easy/normal/hard 로 나눴다.
 // 채보는 멜로디를 따라간다: 멜로디 음 높이 → 레인, 멜로디 길게 끄는 음 → 롱노트.
-import { mulberry32, finalizeChart, LanePlacer } from './chart.js';
+import { mulberry32, finalizeChart, LanePlacer, TIER } from './chart.js';
 
 const DEFS = [
   { id: 'neon', title: '네온 드라이브', artist: 'Stage Beat', bpm: 124, seed: 1234567, style: 'calm',
-    levels: { easy: 1, normal: 3, hard: 5 }, nps: { easy: 1.5, normal: 2.6, hard: 3.8 }, desc: '느긋한 신스웨이브. 처음이라면 이 곡부터.' },
+    levels: { easy: 3, normal: 5, hard: 8 }, nps: { easy: 2.6, normal: 3.8, hard: 5.3 }, desc: '느긋한 신스웨이브. 처음이라면 이 곡부터.' },
   { id: 'mid', title: '미드나잇 스크래치', artist: 'Stage Beat', bpm: 138, seed: 987654, style: 'groove',
-    levels: { easy: 2, normal: 5, hard: 7 }, nps: { easy: 1.8, normal: 3.1, hard: 4.8 }, desc: '8비트 연타에 동시치기와 롱노트가 섞여요.' },
+    levels: { easy: 5, normal: 7, hard: 10 }, nps: { easy: 3.1, normal: 4.8, hard: 6.6 }, desc: '8비트 연타에 동시치기와 롱노트가 섞여요.' },
   { id: 'hyper', title: '하이퍼 비트', artist: 'Stage Beat', bpm: 158, seed: 555777, style: 'drive',
-    levels: { easy: 3, normal: 6, hard: 9 }, nps: { easy: 2.0, normal: 3.9, hard: 6.4 }, desc: '16비트 폭풍. 손가락이 바빠져요.' },
+    levels: { easy: 6, normal: 9, hard: 12 }, nps: { easy: 3.9, normal: 6.4, hard: 8.6 }, desc: '16비트 폭풍. 손가락이 바빠져요.' },
 ];
 // 구성: [이름, 마디 수, 세기(0~1)]
 const FORM = [['intro', 2, 0], ['A', 8, 0.55], ['B', 8, 0.75], ['C', 8, 1], ['A2', 8, 0.6], ['C2', 8, 1], ['outro', 2, 0]];
@@ -112,22 +112,24 @@ function makeMotif(rng, st, power) {
   return bars;
 }
 
-// 난이도별 채보 규칙
+// 채보 규칙 단계(난이도 이름과 따로): 쉬움=normal 규칙, 보통=hard 규칙, 어려움=expert 규칙 (TIER)
 const RULE = {
   easy: { keep: (m) => m.step % 4 === 0 || (m.step % 2 === 0 && m.accent > 0.6 && (m.step >> 1) % 4 === 3), longMin: 8, chord: 0, minJack: 0.40, simul: 1, maxNps: 2.2 },
   normal: { keep: (m) => m.step % 2 === 0, longMin: 4, chord: 0.12, minJack: 0.22, simul: 2, maxNps: 4.6 },
   hard: { keep: () => true, longMin: 4, chord: 0.24, minJack: 0.14, simul: 3, maxNps: 8.5 },
+  expert: { keep: () => true, longMin: 4, chord: 0.42, minJack: 0.14, simul: 3, maxNps: 10 },
 };
 
 /** 오리지널 곡 채보 (박 단위). keys: 5|7 */
 export function buildOriginalChart(id, difficulty = 'normal', keys = 7) {
   const song = composeSong(id); const d = getSongDef(id);
-  const rule = RULE[difficulty] || RULE.normal;
+  const tier = TIER[difficulty] || 'hard';
+  const rule = RULE[tier];
   const rng = mulberry32(d.seed + keys * 7919 + difficulty.length * 31);
   let mel = song.melody.filter(rule.keep);
-  if (keys === 5 && difficulty !== 'easy') {
+  if (keys === 5 && tier !== 'easy') {
     // 5건반은 덜 촘촘하게: 약박 16분 음을 덜어낸다 (G-21)
-    mel = mel.filter((m) => !(m.step % 2 === 1 && rng() < 0.45) && !(difficulty === 'normal' && m.step % 4 === 2 && m.accent < 0.6 && rng() < 0.3));
+    mel = mel.filter((m) => !(m.step % 2 === 1 && rng() < 0.45) && !(tier === 'normal' && m.step % 4 === 2 && m.accent < 0.6 && rng() < 0.3));
   }
   // 마디마다 목표 밀도(초당 노트)를 넘으면 약한 음부터 덜어낸다
   const cap = d.nps[difficulty] * (keys === 5 ? 0.88 : 1) * 4 * song.spb;
@@ -148,7 +150,7 @@ export function buildOriginalChart(id, difficulty = 'normal', keys = 7) {
   for (let i = 0; i < mel.length; i++) {
     const m = mel[i];
     const t = m.step * stepDur;
-    if (difficulty === 'easy' && t < holdBlock) continue;
+    if (tier === 'easy' && t < holdBlock) continue;
     let want = Math.round(((m.deg - lo) / (hi - lo)) * (keys - 1));
     let len = 0;
     if (m.dur >= rule.longMin && m.step % 4 === 0) len = Math.min(m.dur, 8) / 4; // 박
@@ -157,8 +159,8 @@ export function buildOriginalChart(id, difficulty = 'normal', keys = 7) {
     const end = len ? t + len * spb : 0;
     placer.commit(lane, t, end, spb);
     notes.push({ beat: m.step / 4, lane, len });
-    if (difficulty === 'easy' && len) holdBlock = end + spb * 0.5;
-    if (rule.chord && !len && m.step % 8 === 0 && rng() < rule.chord) {
+    if (tier === 'easy' && len) holdBlock = end + spb * 0.5;
+    if (rule.chord && !len && m.step % (tier === 'expert' ? 4 : 8) === 0 && rng() < rule.chord) {
       const l2 = placer.pick(t, { want: lane + (lane < keys / 2 ? 2 : -2), simulNow: 1, avoid: [lane, lane - 1, lane + 1] });
       if (l2 >= 0) { placer.commit(l2, t, 0, spb); notes.push({ beat: m.step / 4, lane: l2, len: 0 }); placer.cur = lane; }
     }

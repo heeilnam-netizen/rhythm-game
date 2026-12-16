@@ -1,5 +1,5 @@
 // [소유: 엔진 팀] 모든 사람이 같이 쓰는 채보 설정 (관리자가 고르면 yt-library.json 의 config 로 공유)
-// hardStyle: 어려움 난이도 방식 1=반박(8분) 허용, 2=동시치기 많이, 3=둘 다
+// hardStyle: 보통·어려움 난이도 방식(어려움은 이 위에 반박·동시치기를 더 넣음) 1=반박(8분) 허용, 2=동시치기 많이, 3=둘 다
 import { storage } from '../core/storage.js';
 import { PUBLIC_URL } from '../online/code.js';
 
