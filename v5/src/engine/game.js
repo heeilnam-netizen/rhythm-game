@@ -8,7 +8,7 @@ import { buildCustomChart, hashStr } from './chart.js';
 import { getAudioContext, unlockAudio, SoundBus, SynthPlayer } from './audio.js';
 import { SynthClock, MediaClock, YouTubeClock, LeadInClock, TailClock } from './clock.js';
 import { envelopeForFile, cachedYouTubeAnalysis, canonicalEnv } from './analyze.js';
-import { chartStyle } from './chartconfig.js';
+import { chartStyle, diffConfig, cleanDiff, DEFAULT_DIFF, diffSig } from './chartconfig.js';
 import { createPlayer, youtubeErrorMessage } from './youtube.js';
 
 export const KEYMAP = {
@@ -50,6 +50,8 @@ class Game {
     this.map = KEYMAP[this.keys];
     this.song = opts.song || { type: 'original', id: 'neon' };
     this.difficulty = ['easy', 'normal', 'hard'].includes(opts.difficulty) ? opts.difficulty : 'normal';
+    // 보통·어려움 자세한 설정: 온라인 대결이면 방장이 보낸 것(song.diffCfg), 아니면 관리자 공유 설정
+    { const sd = opts.song?.diffCfg; this.diffCfg = this.difficulty === 'easy' ? null : (sd && sd[this.difficulty] ? cleanDiff(sd[this.difficulty], DEFAULT_DIFF[this.difficulty]) : diffConfig()[this.difficulty]); }
     this.allowPause = opts.allowPause != null ? !!opts.allowPause : !opts.online; // 온라인 대결은 기본으로 멈춤 없음
     this.autoPause = opts.autoPause !== false;
     this.phase = 'ready';
@@ -177,7 +179,7 @@ class Game {
     this.showOverlay('loading', { text: '준비하고 있어요…' });
     if (s.type === 'original') {
       if (!getSongDef(s.id)) throw new Error('곡을 찾을 수 없어요.');
-      this.chart = buildOriginalChart(s.id, this.difficulty, this.keys);
+      this.chart = buildOriginalChart(s.id, this.difficulty, this.keys, { origPct: this.diffCfg?.origPct });
       this.lengthSec = this.chart.lengthSec;
       this.endSong = Math.max(this.chart.lengthSec + 0.2, this.chart.lastNoteEnd + WIN.good + 0.3);
     } else if (s.type === 'file') {
@@ -185,11 +187,11 @@ class Game {
       try { env = canonicalEnv(await envelopeForFile(s.file)); } catch (e) { console.warn('envelope', e); }
       if (this.destroyed) return;
       const lengthSec = s.lengthSec || 0;
-      this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: lengthSec || 180, difficulty: this.difficulty, keys: this.keys, hardStyle: s.hardStyle || chartStyle(), env, seed: hashStr(s.key || s.title || 'file') });
+      this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: lengthSec || 180, difficulty: this.difficulty, keys: this.keys, hardStyle: s.hardStyle || chartStyle(), diffCfg: this.diffCfg, env, seed: hashStr(s.key || s.title || 'file') });
       this.lengthSec = lengthSec;
     } else if (s.type === 'youtube') {
       const ytEnv = canonicalEnv(s.env || cachedYouTubeAnalysis(s.videoId)?.env || null);
-      this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: s.lengthSec || 180, difficulty: this.difficulty, keys: this.keys, hardStyle: s.hardStyle || chartStyle(), env: ytEnv, seed: hashStr(s.videoId || 'yt') });
+      this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: s.lengthSec || 180, difficulty: this.difficulty, keys: this.keys, hardStyle: s.hardStyle || chartStyle(), diffCfg: this.diffCfg, env: ytEnv, seed: hashStr(s.videoId || 'yt') });
       this.lengthSec = s.lengthSec || 0;
     } else throw new Error('알 수 없는 곡 종류예요.');
     this.judge = new Judge(this.chart.notes, { difficulty: this.difficulty, onJudge: (ev) => this.onJudge(ev) });
@@ -260,7 +262,7 @@ class Game {
     if (this.destroyed) return;
     if (!this.lengthSec && Number.isFinite(el.duration)) {
       this.lengthSec = el.duration;
-      this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: el.duration, difficulty: this.difficulty, keys: this.keys, hardStyle: s.hardStyle || chartStyle(), env: canonicalEnv(await envelopeForFile(s.file).catch(() => null)), seed: hashStr(s.key || s.title || 'file') });
+      this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: el.duration, difficulty: this.difficulty, keys: this.keys, hardStyle: s.hardStyle || chartStyle(), diffCfg: this.diffCfg, env: canonicalEnv(await envelopeForFile(s.file).catch(() => null)), seed: hashStr(s.key || s.title || 'file') });
       this.judge = new Judge(this.chart.notes, { difficulty: this.difficulty, onJudge: (ev) => this.onJudge(ev) });
     }
     this.on(el, 'ended', () => this.mediaEnded());
@@ -834,6 +836,7 @@ class Game {
       durationSec: Math.round(Math.max(0, Math.min(this.songTime(), this.lengthSec || 1e9))), quit: false,
       keys: this.keys, gauge: r.gauge, bpm: this.chart.bpm, gameOver,
       hardStyle: this.difficulty === 'hard' && s.type !== 'original' ? (s.hardStyle || chartStyle()) : 0,
+      chartSig: this.difficulty !== 'easy' ? diffSig(this.diffCfg) : '',
     };
     this.result = result;
     this.setPhase('ended');

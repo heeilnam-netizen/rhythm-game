@@ -4,7 +4,7 @@ import { go, modal } from '../core/router.js';
 import * as Songs from '../engine/songs.js';
 import * as YtLib from '../engine/ytlibrary.js';
 import * as Scores from '../online/scores.js';
-import { chartStyle } from '../engine/chartconfig.js';
+import { diffConfig, diffSig } from '../engine/chartconfig.js';
 import { profile, getSettings, saveSettings, pref, setPref, seg, stepper, DIFFS, fmtClock, fmtNum, findRecord, isTouch, page } from './common.js';
 import { icon } from './icons.js';
 
@@ -62,7 +62,7 @@ export const songsScreen = {
     // 이 곡의 지금 난이도·건반 수 점수판 1위
     const topLine = (songKey) => {
       const diff = opts.getDifficulty(); const k = getSettings().keys;
-      const b = Scores.boardKey({ songKey: `${songKey}:${diff}:${k}k`, hardStyle: chartStyle() });
+      const b = Scores.boardKey({ songKey: `${songKey}:${diff}:${k}k`, chartSig: diff !== 'easy' ? diffSig(diffConfig()[diff]) : '' });
       const e = b && tops.get(b);
       return e ? h('span', { class: 'ui-song-top' }, '🏆 ', e.name, ' ', fmtNum(e.score)) : null;
     };

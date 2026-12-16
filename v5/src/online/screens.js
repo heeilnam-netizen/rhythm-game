@@ -529,7 +529,7 @@ function mountBattle(el) {
 
   const settings = { ...(DEFAULT_SETTINGS || {}), ...(prof?.settings || {}) };
   const opts = {
-    song: st.song.type === 'original' ? { type: 'original', id: st.song.id } : { type: 'youtube', videoId: st.song.videoId, title: st.song.title, bpm: st.song.bpm, firstBeat: st.song.firstBeat || 0, lengthSec: st.song.lengthSec || 0, env: st.song.envSummary ? unpackEnv(st.song.envSummary) : null, hardStyle: st.song.hardStyle },
+    song: st.song.type === 'original' ? { type: 'original', id: st.song.id, diffCfg: st.song.diffCfg } : { type: 'youtube', videoId: st.song.videoId, title: st.song.title, bpm: st.song.bpm, firstBeat: st.song.firstBeat || 0, lengthSec: st.song.lengthSec || 0, env: st.song.envSummary ? unpackEnv(st.song.envSummary) : null, hardStyle: st.song.hardStyle, diffCfg: st.song.diffCfg },
     difficulty: st.difficulty, settings,
     avatar: me ? { character: me.character, equip: me.equip, adjust: me.adjust } : null,
     playId: 'duel:' + S.code + ':' + round + ':' + S.clientId,

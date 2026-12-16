@@ -121,7 +121,7 @@ const RULE = {
 };
 
 /** 오리지널 곡 채보 (박 단위). keys: 5|7 */
-export function buildOriginalChart(id, difficulty = 'normal', keys = 7) {
+export function buildOriginalChart(id, difficulty = 'normal', keys = 7, { origPct = 100 } = {}) {
   const song = composeSong(id); const d = getSongDef(id);
   const tier = TIER[difficulty] || 'hard';
   const rule = RULE[tier];
@@ -132,7 +132,9 @@ export function buildOriginalChart(id, difficulty = 'normal', keys = 7) {
     mel = mel.filter((m) => !(m.step % 2 === 1 && rng() < 0.45) && !(tier === 'normal' && m.step % 4 === 2 && m.accent < 0.6 && rng() < 0.3));
   }
   // 마디마다 목표 밀도(초당 노트)를 넘으면 약한 음부터 덜어낸다
-  const cap = d.nps[difficulty] * (keys === 5 ? 0.88 : 1) * 4 * song.spb;
+  // 관리자 설정 '기본 3곡 밀도'(보통·어려움): 노트 양을 % 로 조절
+  const pct = difficulty === 'easy' ? 1 : Math.min(1.5, Math.max(0.5, (+origPct || 100) / 100));
+  const cap = d.nps[difficulty] * pct * (keys === 5 ? 0.88 : 1) * 4 * song.spb;
   const byBar = new Map();
   for (const m of mel) { const b = m.step >> 4; if (!byBar.has(b)) byBar.set(b, []); byBar.get(b).push(m); }
   mel = [];

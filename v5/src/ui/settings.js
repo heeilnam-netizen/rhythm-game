@@ -3,8 +3,9 @@ import { h } from '../core/dom.js';
 import { go, toast } from '../core/router.js';
 import { profile, getSettings, saveSettings, seg, stepper, toggle, page, setPref } from './common.js';
 import * as YtLib from '../engine/ytlibrary.js';
-import { chartStyle, HARD_STYLES } from '../engine/chartconfig.js';
+import { diffConfig, DIFF_FIELDS, DIFF_PRESETS, CHORD_LEVELS } from '../engine/chartconfig.js';
 import { buildCustomChart } from '../engine/chart.js';
+import { ORIGINAL_SONGS, buildOriginalChart } from '../engine/songs.js';
 import { icon } from './icons.js';
 
 function row(ico, title, desc, ctrl, cls = '') {
@@ -52,44 +53,63 @@ export const settingsScreen = {
           finally { bkBtn.disabled = false; bkBtn.textContent = '점수판 백업'; }
         });
         outBtn.addEventListener('click', () => { YtLib.logoutGh(); toast('GitHub 로그아웃했어요.'); renderGhGroup(); });
-        // 어려움 방식 고르기(모두에게 적용) + 곡별 미리보기 표
+        // 보통·어려움 난이도 자세히 정하기(모두에게 적용) + 곡별 미리보기 표
         const styleBox = h('div');
         const preview = h('div', { class: 'ui-hint', style: 'margin-top:8px;overflow-x:auto' });
         const songSel = h('select', { class: 'ui-input', style: 'max-width:100%;margin-top:6px', 'aria-label': '미리볼 곡' });
         let libSongs = [];
+        let draft = JSON.parse(JSON.stringify(diffConfig()));
+        const same = () => JSON.stringify(draft) === JSON.stringify(diffConfig());
+        const rate = (ns) => { const dur = ns.length > 1 ? ns.at(-1).time - ns[0].time : 1; return `${ns.length}개 · 초당 ${(ns.length / Math.max(1, dur)).toFixed(1)}`; };
         const renderPreview = () => {
+          const keys = s.keys || 7;
+          const th = (x) => h('th', { style: 'text-align:left;padding:2px 8px 2px 0' }, x); const td = (x) => h('td', { style: 'padding:2px 8px 2px 0' }, x);
+          const rows = [];
           const it = libSongs.find((x) => x.videoId === songSel.value);
           const env = it && YtLib.unpackYtSongEnv(it);
-          if (!env) { preview.replaceChildren('분석해 둔 유튜브 곡이 없어서 미리볼 수 없어요.'); return; }
-          const keys = s.keys || 7; const cell = (st, d) => {
-            const ch = buildCustomChart({ bpm: it.bpm, firstBeat: it.firstBeat, lengthSec: it.lengthSec, difficulty: d, keys, env, seed: 7, hardStyle: st });
-            const ns = ch.notes; const dur = ns.length > 1 ? ns.at(-1).time - ns[0].time : 1;
-            return `${ns.length}개 · 초당 ${(ns.length / Math.max(1, dur)).toFixed(1)}`;
-          };
-          const th = (x) => h('th', { style: 'text-align:left;padding:2px 8px 2px 0' }, x); const td = (x) => h('td', { style: 'padding:2px 8px 2px 0' }, x);
-          preview.replaceChildren(h('table', null,
-            h('tr', null, th(''), th('쉬움'), th('보통'), th('어려움')),
-            ...[1, 2, 3].map((st) => h('tr', null, th(`${st}번 ${HARD_STYLES[st].name}`), td(cell(st, 'easy')), td(cell(st, 'normal')), td(cell(st, 'hard'))))),
-            h('p', { style: 'margin:4px 0 0' }, `${keys}건반 기준. 쉬움·보통은 방식과 상관없이 같아요. 같은 곡은 언제나 같은 건반으로 만들어져요.`));
+          if (env) rows.push(h('tr', null, th('이 유튜브 곡'), ...['easy', 'normal', 'hard'].map((d) => td(rate(buildCustomChart({ bpm: it.bpm, firstBeat: it.firstBeat, lengthSec: it.lengthSec, difficulty: d, keys, env, seed: 7, diffCfg: draft[d] || null }).notes)))));
+          for (const sg of ORIGINAL_SONGS) rows.push(h('tr', null, th(sg.title), ...['easy', 'normal', 'hard'].map((d) => td(rate(buildOriginalChart(sg.id, d, keys, { origPct: draft[d]?.origPct }).notes)))));
+          preview.replaceChildren(h('table', null, h('tr', null, th(''), th('쉬움'), th('보통'), th('어려움')), ...rows),
+            h('p', { style: 'margin:4px 0 0' }, `${keys}건반 기준 노트 수. 저장 전에도 바로 바뀌어 보여요. 참고: 초당 2개 쉬움 · 3~4개 보통 · 5~8개 어려움`));
         };
         songSel.addEventListener('change', renderPreview);
         YtLib.loadYtLibrary().then((list) => {
           libSongs = (list || []).filter((x) => x.packedEnv);
           songSel.replaceChildren(...libSongs.map((x) => h('option', { value: x.videoId }, x.title)));
           renderPreview();
-          renderStyle();
         }).catch(() => {});
+        const saveBtn = h('button', { type: 'button', class: 'btn btn-sm btn-primary' }, '모두에게 저장');
+        const resetBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, '저장된 값으로 되돌리기');
+        const dirty = h('span', { class: 'ui-hint', style: 'margin:0' });
+        const updDirty = () => { const d = !same(); saveBtn.disabled = !d; resetBtn.disabled = !d; dirty.textContent = d ? '바꾼 내용이 아직 저장되지 않았어요.' : '저장된 설정이에요.'; };
+        saveBtn.addEventListener('click', async () => {
+          saveBtn.disabled = true; saveBtn.textContent = '저장 중…';
+          try { await YtLib.setSharedDiffConfig(draft); toast('보통·어려움 난이도를 저장했어요. 다른 기기는 새로고침하면 적용돼요.', { kind: 'good' }); }
+          catch (e) { toast(e?.message || '저장하지 못했어요.', { kind: 'warn' }); }
+          saveBtn.textContent = '모두에게 저장'; draft = JSON.parse(JSON.stringify(diffConfig())); renderStyle();
+        });
+        resetBtn.addEventListener('click', () => { draft = JSON.parse(JSON.stringify(diffConfig())); renderStyle(); });
+        const diffPanel = (d) => {
+          const box = h('div', { class: 'ui-diffcfg card', 'data-diff': d });
+          const presets = h('div', { class: 'ui-btn-row', style: 'margin:4px 0 8px;flex-wrap:wrap' },
+            h('span', { class: 'ui-hint', style: 'margin:0 4px 0 0' }, '빠른 선택:'),
+            ...Object.entries(DIFF_PRESETS).map(([id, p]) => h('button', { type: 'button', class: 'btn btn-sm btn-ghost', 'data-preset': id, onclick: () => { draft[d] = { ...p.v }; renderStyle(); } }, p.name)));
+          const fields = DIFF_FIELDS.map((f) => {
+            const ctrl = f.bool ? toggle({ label: f.label, checked: !!draft[d][f.k], onChange: (v) => { draft[d][f.k] = v; updDirty(); renderPreview(); } })
+              : stepper({ label: f.label, value: draft[d][f.k], min: f.min, max: f.max, step: f.step, format: f.fmt, onChange: (v) => { draft[d][f.k] = v; updDirty(); renderPreview(); } });
+            return h('div', { class: 'ui-set-row ui-diffcfg-row', 'data-field': f.k }, h('div', { class: 'ui-set-text' }, h('b', null, f.label), h('small', null, f.hint)), ctrl);
+          });
+          box.append(h('h3', { class: 'ui-label-sm', style: 'margin:0 0 4px' }, d === 'normal' ? '보통' : '어려움'), presets, ...fields);
+          return box;
+        };
         const renderStyle = () => {
-          const cur = chartStyle();
           styleBox.replaceChildren(
-            h('h3', { class: 'ui-label-sm', style: 'margin:12px 0 6px' }, `보통·어려움 난이도 방식 (지금: ${cur}번 · 모든 사람에게 적용)`),
-            seg({ label: '어려움 방식', value: cur, options: [1, 2, 3].map((n) => ({ value: n, label: `${n} ${HARD_STYLES[n].name}` })), onChange: async (v) => {
-              try { await YtLib.setSharedHardStyle(+v); toast(`보통·어려움을 ${v}번(${HARD_STYLES[v].name})으로 바꿨어요. 다른 기기는 몇 분 뒤 적용돼요.`, { kind: 'good' }); }
-              catch (e) { toast(e?.message || '바꾸지 못했어요.', { kind: 'warn' }); }
-              renderStyle();
-            } }),
-            h('p', { class: 'ui-hint', style: 'margin:6px 0 0' }, [1, 2, 3].map((n) => `${n}번: ${HARD_STYLES[n].desc}`).join(' ')),
-            h('label', { class: 'ui-label-sm', style: 'display:block;margin-top:10px' }, '곡별 미리보기 (노트 수)'), songSel, preview);
+            h('h3', { class: 'ui-label-sm', style: 'margin:12px 0 6px' }, '난이도 자세히 정하기 (모든 사람에게 적용)'),
+            h('p', { class: 'ui-hint', style: 'margin:0 0 6px' }, '쉬움은 고정이에요. 보통·어려움을 항목별로 정한 뒤 "모두에게 저장"을 눌러요. 설정을 바꾸면 그 난이도의 점수판은 새로 시작돼요.'),
+            diffPanel('normal'), diffPanel('hard'),
+            h('div', { class: 'ui-btn-row', style: 'margin:8px 0;flex-wrap:wrap;align-items:center' }, saveBtn, resetBtn, dirty),
+            h('label', { class: 'ui-label-sm', style: 'display:block;margin-top:10px' }, '미리보기 (노트 수)'), songSel, preview);
+          updDirty(); renderPreview();
         };
         renderStyle();
         ghGroup.replaceChildren(
@@ -154,7 +174,7 @@ export const settingsScreen = {
         row('keys', '건반 수', '휴대폰은 5개가 쉬워요.', seg({ label: '건반 수', value: s.keys, options: [{ value: 5, label: '5개' }, { value: 7, label: '7개' }], onChange: (v) => { setPref('keysChosen', true); saveSettings({ keys: v }); } })),
         row('speed', '노트 속도', '빠를수록 노트 사이가 넓어져요.', stepper({ label: '노트 속도', value: s.speed, min: 1, max: 4, step: 0.5, format: (v) => v.toFixed(1) + '배', onChange: (v) => saveSettings({ speed: v }) })),
         row('music', '멜로디 분석 방식', 'A(브라우저)는 모든 기기, B(Python 정밀)는 PC 실행기 전용이에요.', seg({ label: '멜로디 분석 방식', value: s.analysisMode || 'browser', options: [{ value: 'browser', label: 'A (브라우저)' }, { value: 'python', label: 'B (Python 정밀)' }], onChange: (v) => saveSettings({ analysisMode: v }) })),
-        row('music', '보통·어려움 방식', `${chartStyle()}번 ${HARD_STYLES[chartStyle()].name} · 관리자가 정해요`, h('span')),
+        row('music', '보통·어려움 난이도', (() => { const c = diffConfig(); const t = (x) => `정박 ${x.perBar}·반박 ${x.halves}·동시 ${x.chordMax}개(${CHORD_LEVELS[x.chordLv].name})`; return `보통: ${t(c.normal)} / 어려움: ${t(c.hard)} · 관리자가 정해요`; })(), h('span')),
         row('sparkle', '화려한 효과', '느린 기기에서는 꺼 주세요.', toggle({ label: '화려한 효과', checked: s.effects !== false, onChange: (v) => saveSettings({ effects: v }) }))),
       h('section', { class: 'card ui-set-group' },
         h('h2', { class: 'ui-set-h' }, '소리'),

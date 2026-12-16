@@ -3,6 +3,7 @@
 import { createTransport } from './net.js';
 import { randomId } from './code.js';
 import { CHARACTERS, ITEMS } from '../char/catalog.js';
+import { cleanDiffAll, diffConfig } from '../engine/chartconfig.js';
 
 export const PROTO_V = 1;
 export const HB_MS = 2000, UNSTABLE_MS = 6000, GONE_MS = 15000;
@@ -33,7 +34,7 @@ function cleanResult(r) {
 }
 function cleanSong(s) {
   if (!s || typeof s !== 'object') return null;
-  if (s.type === 'original') return { type: 'original', id: str(s.id, 40), title: str(s.title, 60) };
+  if (s.type === 'original') return { type: 'original', id: str(s.id, 40), title: str(s.title, 60), ...(s.diffCfg ? { diffCfg: cleanDiffAll(s.diffCfg) } : {}) };
   if (s.type === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(s.videoId)) {
     const out = { type: 'youtube', videoId: s.videoId, title: str(s.title, 80) || '유튜브 곡', bpm: num(s.bpm, 40, 300, 120), firstBeat: num(s.firstBeat, 0, 30), lengthSec: num(s.lengthSec, 0, 1200) };
     const es = s.envSummary;
@@ -41,6 +42,7 @@ function cleanSong(s) {
       out.envSummary = { r: num(es.r, 5, 100, 20), t0: num(es.t0, -5, 5, 0), b: es.b, ...(es.v === 2 ? { v: 2 } : {}) };
     }
     if ([1, 2, 3].includes(+s.hardStyle)) out.hardStyle = +s.hardStyle;
+    if (s.diffCfg) out.diffCfg = cleanDiffAll(s.diffCfg);
     return out;
   }
   return null;
@@ -273,7 +275,8 @@ function broadcastState() {
 
 export function setSong(song, difficulty) {
   if (!S.isHost || S.st.phase !== 'lobby') return;
-  S.st.song = cleanSong(song); if (difficulty) S.st.difficulty = ['easy', 'normal', 'hard'].includes(difficulty) ? difficulty : 'normal';
+  // 모두 방장의 난이도 설정으로 같은 건반
+  S.st.song = cleanSong(song ? { ...song, diffCfg: song.diffCfg || diffConfig() } : song); if (difficulty) S.st.difficulty = ['easy', 'normal', 'hard'].includes(difficulty) ? difficulty : 'normal';
   for (const k of S.guestSlots()) S.st[k].ready = false;     // 곡이 바뀌면 준비를 다시
   broadcastState();
 }

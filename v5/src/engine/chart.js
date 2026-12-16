@@ -110,7 +110,7 @@ const SIMUL = { easy: 1, normal: 2, hard: 3, expert: 3 };
  * 내 노래 채보: (BPM, 첫 박) 격자에 맞추고, 온셋 강도(env)가 있으면 강한 자리부터 고른다.
  * env: {data: Float32Array(0~), rate: 초당 프레임, t0: data[0]의 시각}  — 없으면(유튜브) 박자 패턴만으로.
  */
-export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = 'normal', keys = 7, env = null, seed = 1, precomputedNotes = null, hardStyle = 1 }) {
+export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = 'normal', keys = 7, env = null, seed = 1, precomputedNotes = null, hardStyle = 1, diffCfg = null }) {
   bpm = Math.max(40, Math.min(260, +bpm || 120));
   if (Array.isArray(precomputedNotes) && precomputedNotes.length) {
     return finalizeChart({ bpm, firstBeat, keys, difficulty, notes: precomputedNotes, lengthSec });
@@ -135,7 +135,7 @@ export function buildCustomChart({ bpm, firstBeat = 0, lengthSec, difficulty = '
   }
   // 악기별 분리 정보가 있으면(새 분석) 실제 드럼·보컬 타격으로 채보
   if (env && env.kick && env.snare && env.pitch) {
-    return buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label, keys, env, rng, musicSpans, startT, endT, unit, beatScale, hardStyle });
+    return buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label, keys, env, rng, musicSpans, startT, endT, unit, beatScale, hardStyle, diffCfg });
   }
   let nps = DENSITY[difficulty] * Math.min(1.35, Math.max(0.8, Math.sqrt(bpm * beatScale / 120)));
   if (keys === 5) nps *= 0.85;
@@ -453,11 +453,17 @@ class HandPlacer {
   }
 }
 
-function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = difficulty, keys, env, rng, musicSpans, startT, endT, unit, beatScale, hardStyle = 1 }) {
+function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = difficulty, keys, env, rng, musicSpans, startT, endT, unit, beatScale, hardStyle = 1, diffCfg = null }) {
   const cfg = { ...(STREAM_CFG[difficulty] || STREAM_CFG.normal), halves: 0, chordMax: difficulty === 'easy' ? 1 : 2 };
   // 관리자 방식(1·2·3)은 보통(hard 단계)·어려움(expert 단계)에 적용. 어려움은 그 위에 반박·동시치기를 더함
   if (difficulty === 'hard' || difficulty === 'expert') Object.assign(cfg, HARD_STYLE[hardStyle] || HARD_STYLE[1]);
   if (difficulty === 'expert') { cfg.halves = (cfg.halves || 0) + 2; cfg.chordMax = 3; cfg.chord = Math.max(0.6, cfg.chord - 0.15); cfg.halfThr = 1.35; }
+  // 관리자가 보통·어려움을 항목별로 정해 두었으면 그것을 씀 (chartconfig.js DIFF_FIELDS)
+  if (diffCfg && label !== 'easy') {
+    const lv = [9, 1.15, 0.95, 0.8, 0.65][Math.max(0, Math.min(4, +diffCfg.chordLv || 0))];
+    Object.assign(cfg, { perBar: +diffCfg.perBar || 4, halves: +diffCfg.halves || 0, chordMax: Math.max(1, +diffCfg.chordMax || 1), chord: lv, hat: !!diffCfg.hat, longP: (+diffCfg.longP || 0) / 100, minGapBeats: 1, halfThr: (+diffCfg.halves || 0) > 2 ? 1.35 : 1.8 });
+    if (cfg.chordMax <= 1) cfg.chord = 9;
+  }
   if (cfg.halves) cfg.minGapBeats = 0.5;
   const spb = 60 / bpm; const step = unit / 4; const R = env.rate; const t0 = env.t0 || 0;
   const idx = (t) => Math.round((t - t0) * R);

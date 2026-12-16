@@ -44,9 +44,9 @@ async function verifyEvent(ev) {
 export function boardKey(r) {
   const m = /^(original:[^:]+|youtube:[A-Za-z0-9_-]{11}):(easy|normal|hard):(5|7)k$/.exec(r?.songKey || '');
   if (!m) return null;
-  // 2판(v2): 난이도를 한 단계씩 어렵게 바꾼 뒤의 점수판. 유튜브 보통·어려움은 관리자 방식(1·2·3)별로 따로
-  const hs = m[2] !== 'easy' && m[1].startsWith('youtube:') ? `:h${[1, 2, 3].includes(+r.hardStyle) ? +r.hardStyle : 1}` : '';
-  return `${m[1]}:${m[2]}:${m[3]}k${hs}:v2`;
+  // 3판(v3): 보통·어려움은 관리자의 자세한 난이도 설정별로 따로(설정이 같으면 같은 점수판)
+  const sig = m[2] !== 'easy' ? `:c${String(r.chartSig || '0').replace(/[^a-z0-9]/g, '').slice(0, 8) || '0'}` : '';
+  return `${m[1]}:${m[2]}:${m[3]}k${sig}:v3`;
 }
 
 // relay 하나에 연결해서 보내기/받기 (짧게 쓰고 닫음)
