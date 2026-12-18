@@ -215,16 +215,16 @@ export const mysongScreen = {
             toast(r?.shared ? '모두의 목록에서 지웠어요.' : '이 기기에서만 숨겼어요. 다른 사람 목록에는 남아 있어요. (모두의 목록은 관리자만 지울 수 있어요)', { ms: 4500 });
             renderSavedList();
           });
-          return h('div', { class: 'ui-src-card ui-yt-card', style: 'justify-content:space-between;gap:10px;flex-wrap:wrap' },
-            h('div', { style: 'display:flex;align-items:center;gap:10px;min-width:0;flex:1' },
-              thumb,
-              h('div', { class: 'ui-src-card-text' },
-                h('b', null, it.title),
-                h('small', null, `BPM ${Math.round(it.bpm)}${it.lengthSec ? ' · ' + fmtTime(it.lengthSec) : ''}${it.packedEnv ? ' · 멜로디 저장됨' : ''}`))),
-            h('div', { class: 'ui-btn-row', style: 'margin:0' }, playBtn, delBtn));
+          // 넓은 화면: [썸네일][제목·정보][버튼] 한 줄 / 휴대폰: 버튼은 아랫줄 (10-ui.css .ui-ytsong)
+          return h('div', { class: 'ui-src-card ui-ytsong' },
+            thumb,
+            h('div', { class: 'ui-ytsong-text' },
+              h('b', { title: it.title }, it.title),
+              h('small', null, `BPM ${Math.round(it.bpm)}${it.lengthSec ? ' · ' + fmtTime(it.lengthSec) : ''}${it.packedEnv ? ' · 멜로디 저장됨' : ''}`)),
+            h('div', { class: 'ui-ytsong-act' }, playBtn, delBtn));
         });
         savedWrap.replaceChildren(
-          h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px' },
+          h('div', { class: 'ui-ytsong-head' },
             h('h2', { class: 'ui-wiz-h', style: 'margin:0' }, `저장된 유튜브 노래 (${list.length})`),
             h('span', { class: 'ui-hint', style: 'margin:0' }, '재분석 없이 바로 플레이')),
           ...rows, restoreBtn);
