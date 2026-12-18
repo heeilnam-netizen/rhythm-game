@@ -55,6 +55,15 @@ export const settingsScreen = {
         outBtn.addEventListener('click', () => { YtLib.logoutGh(); toast('GitHub 로그아웃했어요.'); renderGhGroup(); });
         // 보통·어려움 난이도 자세히 정하기(모두에게 적용) + 곡별 미리보기 표
         const styleBox = h('div');
+        // 관리자 칸이 너무 길어서 접어 둠: 제목 옆에 저장 안 된 변경이 있는지 표시
+        const fold = (title, body) => {
+          const note = h('span', { class: 'ui-admfold-note' });
+          const d = h('details', { class: 'ui-adv ui-admfold' }, h('summary', null, h('span', null, title), note), body);
+          d.note = (dirty) => { note.textContent = dirty ? '저장 안 됨' : ''; };
+          return d;
+        };
+        const styleFold = fold('난이도 자세히 정하기', styleBox);
+        const openDiff = new Set();
         const preview = h('div', { class: 'ui-hint', style: 'margin-top:8px;overflow-x:auto' });
         const songSel = h('select', { class: 'ui-input', style: 'max-width:100%;margin-top:6px', 'aria-label': '미리볼 곡' });
         let libSongs = [];
@@ -81,7 +90,7 @@ export const settingsScreen = {
         const saveBtn = h('button', { type: 'button', class: 'btn btn-sm btn-primary' }, '모두에게 저장');
         const resetBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, '저장된 값으로 되돌리기');
         const dirty = h('span', { class: 'ui-hint', style: 'margin:0' });
-        const updDirty = () => { const d = !same(); saveBtn.disabled = !d; resetBtn.disabled = !d; dirty.textContent = d ? '바꾼 내용이 아직 저장되지 않았어요.' : '저장된 설정이에요.'; };
+        const updDirty = () => { const d = !same(); saveBtn.disabled = !d; resetBtn.disabled = !d; dirty.textContent = d ? '바꾼 내용이 아직 저장되지 않았어요.' : '저장된 설정이에요.'; styleFold.note(d); };
         saveBtn.addEventListener('click', async () => {
           saveBtn.disabled = true; saveBtn.textContent = '저장 중…';
           try { await YtLib.setSharedDiffConfig(draft); toast('보통·어려움 난이도를 저장했어요. 다른 기기는 새로고침하면 적용돼요.', { kind: 'good' }); }
@@ -90,7 +99,7 @@ export const settingsScreen = {
         });
         resetBtn.addEventListener('click', () => { draft = JSON.parse(JSON.stringify(diffConfig())); renderStyle(); });
         const diffPanel = (d) => {
-          const box = h('div', { class: 'ui-diffcfg card', 'data-diff': d });
+          const box = h('div', { class: 'ui-diffcfg', 'data-diff': d });
           const presets = h('div', { class: 'ui-btn-row', style: 'margin:4px 0 8px;flex-wrap:wrap' },
             h('span', { class: 'ui-hint', style: 'margin:0 4px 0 0' }, '빠른 선택:'),
             ...Object.entries(DIFF_PRESETS).map(([id, p]) => h('button', { type: 'button', class: 'btn btn-sm btn-ghost', 'data-preset': id, onclick: () => { draft[d] = { ...p.v }; renderStyle(); } }, p.name)));
@@ -99,12 +108,13 @@ export const settingsScreen = {
               : stepper({ label: f.label, value: draft[d][f.k], min: f.min, max: f.max, step: f.step, format: f.fmt, onChange: (v) => { draft[d][f.k] = v; updDirty(); renderPreview(); } });
             return h('div', { class: 'ui-set-row ui-diffcfg-row', 'data-field': f.k }, h('div', { class: 'ui-set-text' }, h('b', null, f.label), h('small', null, f.hint)), ctrl);
           });
-          box.append(h('h3', { class: 'ui-label-sm', style: 'margin:0 0 4px' }, d === 'normal' ? '보통' : '어려움'), presets, ...fields);
-          return box;
+          box.append(presets, ...fields);
+          const det = h('details', { class: 'ui-adv ui-admfold-sub', open: openDiff.has(d) || null }, h('summary', null, d === 'normal' ? '보통' : '어려움'), box);
+          det.addEventListener('toggle', () => { if (det.open) openDiff.add(d); else openDiff.delete(d); });
+          return det;
         };
         const renderStyle = () => {
           styleBox.replaceChildren(
-            h('h3', { class: 'ui-label-sm', style: 'margin:12px 0 6px' }, '난이도 자세히 정하기 (모든 사람에게 적용)'),
             h('p', { class: 'ui-hint', style: 'margin:0 0 6px' }, '쉬움은 고정이에요. 보통·어려움을 항목별로 정한 뒤 "모두에게 저장"을 눌러요. 설정을 바꾸면 그 난이도의 점수판은 새로 시작돼요.'),
             diffPanel('normal'), diffPanel('hard'),
             h('div', { class: 'ui-btn-row', style: 'margin:8px 0;flex-wrap:wrap;align-items:center' }, saveBtn, resetBtn, dirty),
@@ -114,12 +124,13 @@ export const settingsScreen = {
         renderStyle();
         // 곡별 통합 순위: 가중치·목록 방식(모두에게 적용, 예전 기록도 바로 다시 줄 세움)
         const rankBox = h('div');
+        const rankFold = fold('곡별 순위 가중치', rankBox);
         let rDraft = rankConfig();
         const rSaveBtn = h('button', { type: 'button', class: 'btn btn-sm btn-primary' }, '모두에게 저장');
         const rResetBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, '저장된 값으로 되돌리기');
         const rDirty = h('span', { class: 'ui-hint', style: 'margin:0' });
         const rSame = () => JSON.stringify(rDraft) === JSON.stringify(rankConfig());
-        const rUpd = () => { const d = !rSame(); rSaveBtn.disabled = !d; rResetBtn.disabled = !d; rDirty.textContent = d ? '바꾼 내용이 아직 저장되지 않았어요.' : '저장된 설정이에요.'; };
+        const rUpd = () => { const d = !rSame(); rSaveBtn.disabled = !d; rResetBtn.disabled = !d; rDirty.textContent = d ? '바꾼 내용이 아직 저장되지 않았어요.' : '저장된 설정이에요.'; rankFold.note(d); };
         rSaveBtn.addEventListener('click', async () => {
           rSaveBtn.disabled = true; rSaveBtn.textContent = '저장 중…';
           try { await YtLib.setSharedRankConfig(rDraft); toast('순위 가중치를 저장했어요. 다른 기기는 새로고침하면 적용돼요.', { kind: 'good' }); }
@@ -131,7 +142,6 @@ export const settingsScreen = {
           const groups = {};
           for (const f of RANK_WEIGHTS) (groups[f.group] = groups[f.group] || []).push(f);
           rankBox.replaceChildren(
-            h('h3', { class: 'ui-label-sm', style: 'margin:16px 0 6px' }, '곡별 순위 (모든 사람에게 적용)'),
             h('p', { class: 'ui-hint', style: 'margin:0 0 6px' }, '기록 → 곡별 순위에서는 난이도·건반 수·기기가 달라도 한 곡에서 함께 겨뤄요. 환산 점수 = 점수 × 난이도 × 건반 수 × 기기 가중치. 저장하면 예전 기록도 바로 다시 줄을 세워요.'),
             h('div', { class: 'ui-diffcfg card' },
               h('div', { class: 'ui-set-row ui-diffcfg-row' }, h('div', { class: 'ui-set-text' }, h('b', null, '목록 방식'), h('small', null, '한 사람이 여러 설정으로 기록했을 때')),
@@ -154,8 +164,8 @@ export const settingsScreen = {
           row('online', `@${auth.user} 관리자로 로그인됨`, (days != null ? (days <= 14 ? `⚠ 열쇠(토큰)가 ${Math.max(0, days)}일 뒤 끝나요. 새로 만들어 다시 로그인해 주세요. · ` : `열쇠 남은 기간 ${days}일 · `) : '') + '악보 목록(PC 실행기에서는 게임 파일도)을 올려요.', null),
           h('div', { class: 'ui-btn-row', style: 'margin:4px 0 8px' }, syncBtn, bkBtn, outBtn),
           row('music', '자동 업로드', '유튜브 곡을 분석하거나 지울 때마다 바로 GitHub에 반영해요.', toggle({ label: '자동 업로드', checked: auth.autoUpload !== false, onChange: (v) => YtLib.setGhAuth({ autoUpload: v }) })),
-          styleBox,
-          rankBox
+          styleFold,
+          rankFold
         );
       } else {
         const repoInp = h('input', { class: 'ui-input', id: 'ghRepo', type: 'text', value: auth.repo, placeholder: 'owner/repo', autocomplete: 'off' });

@@ -329,6 +329,11 @@ body.shell-off #shellHeader,body.shell-off #shellTabs{display:none}
 .ui-adv>summary::-webkit-details-marker{display:none}
 .ui-adv[open]{padding-bottom:12px}
 .ui-adv .ui-field{margin-top:0}
+.ui-admfold{margin-top:10px}
+.ui-admfold>summary{gap:8px;color:var(--text);font-size:var(--fs-md,1rem)}
+.ui-admfold-note{margin-left:auto;padding:2px 8px;border-radius:99px;font-size:var(--fs-sm);color:#ffd27a;background:rgba(255,190,60,.14)}
+.ui-admfold-note:empty{display:none}
+.ui-admfold-sub{margin:8px 0}
 .ui-bpm-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .ui-bpm-big{display:flex;flex-direction:column;align-items:center;min-width:120px;padding:6px 14px;border-radius:16px;background:rgba(6,5,26,.5);border:1px solid rgba(255,79,163,.4);line-height:1.1}
 .ui-bpm-big small{font-size:.7rem;color:var(--text-mute);font-weight:800}
