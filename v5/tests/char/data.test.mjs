@@ -5,6 +5,8 @@ globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), se
 const { Profiles, normalizeProfile, V4_KEY } = await import('../../src/data/profiles.js');
 const { grantRewards, computeReward } = await import('../../src/data/rewards.js');
 const { ITEMS, TOTAL_PRICE } = await import('../../src/char/catalog.js');
+const { applyPrices, cleanPrices, ITEM_BY_ID } = await import('../../src/char/catalog.js');
+const { laneArt } = await import('../../src/char/lanes.js');
 const results = [];
 const test = (n, f) => { try { f(); results.push(['ok', n]); } catch (e) { results.push(['FAIL', n, e.message]); } };
 const fresh = () => { mem.clear(); Profiles._reset(); };
@@ -23,6 +25,19 @@ test('필드 누락·타입 오류 정규화(P-31)', () => {
   assert.equal(p.stars, 100); assert.ok(Array.isArray(p.owned)); assert.equal(p.equip.outfit, 'outfit-basic'); assert.equal(p.records.a.best, 5);
   assert.equal(p.settings.keys, 7);
 });
+test('머리 색 판매 종료: 산 가격을 한 번만 돌려줌', () => {
+  fresh();
+  mem.set('sb5:profiles', JSON.stringify({ schema: 1, currentId: 'a', list: [{ id: 'a', name: '딸', character: 'miru', stars: 100, owned: ['hair-natural', 'hair-pink', 'hair-ombre', 'bg-neon'], equip: { hair: 'hair-ombre', bg: 'bg-neon' } }] }));
+  let p = Profiles.current();
+  assert.equal(p.stars, 1250); assert.equal(p.hairRefund, 1150); assert.equal(p.equip.hair, undefined); assert.equal(p.equip.bg, 'bg-neon'); assert.equal(p.equip.lane, 'lane-basic');
+  for (let i = 0; i < 2; i++) { Profiles._reset(); p = Profiles.current(); assert.equal(p.stars, 1250); }
+});
+test('관리자 가격: 잘못된 값 거르기·적용·되돌리기', () => {
+  assert.deepEqual(cleanPrices({ 'lane-ocean': 250, 'lane-basic': 50, 'lane-city': 800, nope: 5, 'bg-neon': -3, 'bg-arena': 'x', 'acc-ribbon': null }), { 'lane-ocean': 250, 'bg-neon': 10 });
+  applyPrices({ 'lane-ocean': 250 }); assert.equal(ITEM_BY_ID['lane-ocean'].price, 250);
+  applyPrices(null); assert.equal(ITEM_BY_ID['lane-ocean'].price, 400);
+});
+test('건반 배경 테마마다 그림이 있음', () => { for (const i of ITEMS.filter((x) => x.theme)) assert.ok(laneArt(i.theme)?.startsWith('data:image/svg'), i.id); assert.equal(laneArt(null), null); });
 test('손상 JSON → 백업 키 보존(P-30)', () => {
   fresh(); mem.set('sb5:profiles', '{broken');
   assert.equal(Profiles.list().length, 0);

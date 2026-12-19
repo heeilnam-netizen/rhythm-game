@@ -1,6 +1,8 @@
 // [소유: 엔진 팀] 플레이 화면 전체: 노트판·HUD·아바타 무대·일시정지·유튜브 플레이어·입력·판정 연결
 import { h } from '../core/dom.js';
 import { createAvatar } from '../char/avatar.js';
+import { laneArt, LANE_THEMES } from '../char/lanes.js';
+import { ITEM_BY_ID } from '../char/catalog.js';
 import { createMoodEngine } from '../char/mood.js';
 import { Judge, WIN_MAX as WIN } from './judge.js';
 import { buildOriginalChart, getSongDef, ORIGINAL_SONGS } from './songs.js';
@@ -82,7 +84,11 @@ class Game {
     this.judgeEl = h('div', { class: 'en-judge', 'aria-live': 'off' });
     this.bgVideoBox = h('div', { class: 'en-bgvideo' });
     this.keysEl = h('div', { class: 'en-keys' }, this.map.map(([, label], i) => h('div', { class: 'en-key en-k-' + laneKind(i, this.keys), 'data-lane': i }, h('span', { class: 'en-key-label' }, label === 'SPACE' ? '␣' : label))));
-    this.lanesBox = h('div', { class: 'en-lanes' }, this.bgVideoBox, this.canvas, this.judgeEl);
+    // 상점 건반 배경 테마(움직이지 않는 그림 한 장을 캔버스 뒤에 깔기만 함)
+    const theme = ITEM_BY_ID[this.opts.avatar?.equip?.lane]?.theme; const art = laneArt(theme);
+    this.lineRGB = (art && LANE_THEMES[theme]?.line) || '34,211,238';
+    this.laneBg = art ? h('div', { class: 'en-lanebg', 'data-theme': theme, style: { backgroundImage: `url("${art}")` } }) : null;
+    this.lanesBox = h('div', { class: 'en-lanes' }, this.laneBg, this.bgVideoBox, this.canvas, this.judgeEl);
     this.field = h('div', { class: 'en-field' }, this.lanesBox, this.keysEl);
     this.progressFill = h('div', { class: 'en-progress-fill' });
     this.center = h('div', { class: 'en-center' }, this.field, h('div', { class: 'en-progress' }, this.progressFill));
@@ -712,8 +718,8 @@ class Game {
       }
     }
     // 판정선
-    if (fx && !this.lite) { c.fillStyle = 'rgba(34,211,238,.22)'; c.fillRect(0, judgeY - 6, W, 12); }
-    c.fillStyle = 'rgba(34,211,238,.95)';
+    if (fx && !this.lite) { c.fillStyle = `rgba(${this.lineRGB},.22)`; c.fillRect(0, judgeY - 6, W, 12); }
+    c.fillStyle = `rgba(${this.lineRGB},.95)`;
     c.fillRect(0, judgeY - 2, W, 4);
     c.fillStyle = 'rgba(8,12,32,.55)'; c.fillRect(0, judgeY + 2, W, H - judgeY - 2); // 판정 글씨 칸
     // 효과

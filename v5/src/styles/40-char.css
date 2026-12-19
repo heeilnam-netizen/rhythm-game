@@ -7,6 +7,13 @@
 .ch-bg-layer{position:absolute;inset:0;opacity:0;transition:opacity .6s ease}
 .ch-bg-layer.on{opacity:1}
 .ch-bg-svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.ch-bg-img{position:absolute;left:-3%;top:-3%;width:106%;height:106%;max-width:none;object-fit:cover;object-position:50% 60%;animation:ch-kenburns 26s ease-in-out infinite alternate}
+@keyframes ch-kenburns{from{transform:scale(1) translateX(-.8%)}to{transform:scale(1.06) translateX(.8%)}}
+.ch-light-img{position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;object-position:50% 100%;animation:ch-lightpulse 4s ease-in-out infinite alternate}
+@keyframes ch-lightpulse{from{opacity:.78}to{opacity:1}}
+.ch-prop-float{transform-origin:0 130px;animation:ch-prop 1.6s ease-in-out infinite alternate}
+@keyframes ch-prop{from{transform:rotate(-9deg)}to{transform:rotate(9deg)}}
+@media (prefers-reduced-motion:reduce){.ch-bg-img,.ch-light-img,.ch-prop-float{animation:none}}
 .ch-av[data-view=card] .ch-bg,.ch-av[data-view=result] .ch-bg{filter:saturate(.95) brightness(.95)}
 
 /* 조명: 기분에 따라 1.4초 동안 서서히 밝기 변화 */
@@ -145,7 +152,16 @@
 .ch-thumb>svg{width:70%;height:80%}
 .ch-thumb>.ch-bg-svg{width:100%;height:100%}
 .ch-thumb-img{position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:contain;object-position:50% 50%;padding:4px}
-.ch-swatch{width:64px;height:64px;border-radius:50%;box-shadow:inset 0 -8px 16px rgba(0,0,0,.35),0 0 0 3px rgba(255,255,255,.15)}
+.ch-thumb-cover{object-fit:cover;padding:0}
+.ch-moodbar[hidden],.ch-laneprev[hidden]{display:none}
+.ch-laneprev{position:absolute;inset:0;z-index:20;background:#0a0820;display:grid;place-items:center}
+.ch-lanedemo{position:relative;overflow:hidden;width:100%;height:100%}
+.ch-lanedemo.is-big{height:100%;width:auto;aspect-ratio:4/5;max-width:100%}
+.ch-lanedemo-bg{position:absolute;inset:0;background:center/cover no-repeat;opacity:.85}
+.ch-ld-sep{position:absolute;top:0;bottom:0;width:1px;background:rgba(148,163,255,.25)}
+.ch-ld-note{position:absolute;height:5%;min-height:5px;border-radius:3px;background:#eef2ff}
+.ch-ld-note.is-b{background:#38bdf8}.ch-ld-note.is-c{background:#f472b6}
+.ch-ld-line{position:absolute;left:0;right:0;bottom:12%;height:3px}
 .ch-card-name{font-weight:900;font-size:.95rem;line-height:1.25}
 .ch-card-desc{font-size:.78rem;color:var(--text-mute,#8e86bf);line-height:1.35;min-height:2.1em}
 .ch-card-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:auto}

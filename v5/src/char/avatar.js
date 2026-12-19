@@ -1,22 +1,23 @@
 // [소유: 캐릭터 팀] 아바타: 무대 배경 + 조명 + 투명 캐릭터 + 그린 아이템 + 표정 카메라 + 효과.
 // - DOM은 한 번만 만들고, 기분·장착 변화는 class/속성/이미지 src만 바꿈 → CSS transition 이 실제로 동작(P-18)
-// - 의상 사진은 웃는 얼굴 1장뿐 → '표정 카메라'(얼굴 클로즈업 화면)에 기분별 얼굴(기본/기쁨/슬픔)을 보여 줌(P-01, P-14)
+// - 의상 5종 × 표정 4종(기본/웃음/걱정/울음) 전신 사진. '표정 카메라'는 같은 옷의 얼굴 클로즈업
 // - 머리 색: 머리카락 마스크 안만 밝기 기반 그라디언트로 염색(P-07). 얼굴·손은 마스크 밖이라 안 물듦
 // - 인이어·마이크·액세서리: art.js 의 SVG를 캐릭터별 기준점(귀·입·손·머리)에 배치 + 사용자 조정값(x,y: 얼굴 폭 단위, s, r)
 import { asset } from '../core/assets.js';
 import { CHAR_META, CANVAS } from './charmeta.js';
 import { ITEM_BY_ID, DEFAULT_EQUIP, CHARACTERS } from './catalog.js';
-import { inearSVG, headsetSVG, handMicSVG, accSVG, stageSVG, heartPath, starPath } from './art.js';
+import { inearSVG, headsetSVG, accSVG, stageSVG, heartPath, starPath } from './art.js';
 
 const CW = CANVAS.w, CH = CANVAS.h;
 const MOODS = ['hype', 'happy', 'basic', 'worry', 'cry'];
-const EXPR = { hype: 'happy', happy: 'happy', basic: 'neutral', worry: 'sad', cry: 'sad' };
+const EXPR = { hype: 'happy', happy: 'happy', basic: 'neutral', worry: 'sad', cry: 'cry' };
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 // ── 이미지: data URI → Blob URL 한 번만(P-35: DOM에 수십 KB 문자열 복제 방지)
 const urlCache = new Map();
-export function charUrl(name) {
-  const key = 'char/v5/' + name + '.webp';
+export function charUrl(name) { return assetUrl('char/v6/' + name + '.webp'); }
+export function itemUrl(name) { return assetUrl('char/item/' + name + '.webp'); }
+function assetUrl(key) {
   if (urlCache.has(key)) return urlCache.get(key);
   const d = asset(key);
   let url = d;
@@ -30,50 +31,8 @@ export function charUrl(name) {
   urlCache.set(key, url);
   return url;
 }
-function loadImg(url) {
-  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; });
-}
-
-// ── 머리 염색(캔버스). 결과는 Blob URL로 캐시
-const dyeCache = new Map();
-function hex(h) { const n = parseInt(h.replace('#', ''), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
-export function dyedUrl(cid, variant, hairItem) {
-  const base = charUrl(`${cid}-${variant}`);
-  if (!hairItem || !hairItem.color) return Promise.resolve(base);
-  const key = `${cid}-${variant}|${hairItem.id}`;
-  if (dyeCache.has(key)) return dyeCache.get(key);
-  const p = Promise.all([loadImg(base), loadImg(charUrl(`hair/${cid}-${variant}`))]).then(([im, mk]) => {
-    const c = document.createElement('canvas'); c.width = CW; c.height = CH;
-    const x = c.getContext('2d', { willReadFrequently: true });
-    x.drawImage(mk, 0, 0, CW, CH); const M = x.getImageData(0, 0, CW, CH).data;
-    x.clearRect(0, 0, CW, CH); x.drawImage(im, 0, 0, CW, CH);
-    const img = x.getImageData(0, 0, CW, CH); const D = img.data;
-    const [cr, cg, cb] = hex(hairItem.color).map((v) => v / 255);
-    const dark = [cr * 0.18, cg * 0.18, cb * 0.18], light = [cr * 0.55 + 0.45, cg * 0.55 + 0.45, cb * 0.55 + 0.45];
-    const mid = [cr, cg, cb];
-    let y0 = CH, y1 = 0;
-    if (hairItem.ombre) for (let y = 0; y < CH; y++) for (let xx = 0; xx < CW; xx += 3) if (M[(y * CW + xx) * 4] > 128) { if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    const span = Math.max(1, y1 - y0);
-    for (let i = 0, n = CW * CH; i < n; i++) {
-      const m = M[i * 4] / 255; if (m < 0.02) continue;
-      let s = m;
-      if (hairItem.ombre) { const t = (Math.floor(i / CW) - y0) / span; s *= Math.min(1, Math.max(0, (t - 0.2) / 0.55)); if (s < 0.02) continue; }
-      const j = i * 4; const L = (0.299 * D[j] + 0.587 * D[j + 1] + 0.114 * D[j + 2]) / 255;
-      const t = Math.pow(L, 0.55);
-      let r, g, b;
-      if (t < 0.5) { const k = t / 0.5; r = dark[0] + (mid[0] - dark[0]) * k; g = dark[1] + (mid[1] - dark[1]) * k; b = dark[2] + (mid[2] - dark[2]) * k; }
-      else { const k = (t - 0.5) / 0.5; r = mid[0] + (light[0] - mid[0]) * k; g = mid[1] + (light[1] - mid[1]) * k; b = mid[2] + (light[2] - mid[2]) * k; }
-      D[j] = D[j] * (1 - s) + r * 255 * s; D[j + 1] = D[j + 1] * (1 - s) + g * 255 * s; D[j + 2] = D[j + 2] * (1 - s) + b * 255 * s;
-    }
-    x.putImageData(img, 0, 0);
-    return new Promise((res) => c.toBlob((bl) => res(bl ? URL.createObjectURL(bl) : c.toDataURL()), 'image/webp', 0.9));
-  }).catch((e) => { console.warn('[char] 염색 실패', e); return base; });
-  dyeCache.set(key, p);
-  return p;
-}
-
 // ── 기준점
-export function metaOf(cid, variant) { return CHAR_META[`${cid}-${variant}`] || CHAR_META[`${cid}-neutral`] || Object.values(CHAR_META)[0]; }
+export function metaOf(cid, variant) { return CHAR_META[`${cid}-${variant}`] || CHAR_META[`${cid}-basic-neutral`] || Object.values(CHAR_META)[0]; }
 const P = (m, k) => (m[k] ? [m[k][0] * CW, m[k][1] * CH] : null);
 const faceW = (m) => (m.face[2] - m.face[0]) * CW;
 
@@ -83,6 +42,21 @@ export function placeItem(item, m) {
   const fx0 = m.face[0] * CW, fx1 = m.face[2] * CW; const fcx = (fx0 + fx1) / 2;
   const top = P(m, 'headTop'), chin = P(m, 'chin'), mouth = P(m, 'mouth');
   const earL = P(m, 'earL'), earR = P(m, 'earR');
+  // 그림 소품: 캐릭터 옆에 세움(손에 쥐는 자세가 아니므로). 마이크는 스탠드, 응원봉은 떠서 흔들림
+  if (item.prop) {
+    const right = item.prop === 'stand'; const x = right ? 452 : 92, w = right ? 34 : 74;
+    const img = `<image href="${itemUrl(item.worn)}" x="${-w / 2}" y="0" width="${w}" height="${w * item.ratio}"/>`;
+    const svg = right
+      ? `<g class="ch-prop-stand"><ellipse cx="0" cy="540" rx="46" ry="9" fill="#14102e" stroke="${item.color}" stroke-width="2"/><path d="M0 ${w * item.ratio - 22} V538" stroke="#14102e" stroke-width="8" stroke-linecap="round"/><path d="M0 ${w * item.ratio - 22} V538" stroke="${item.color}" stroke-width="3" stroke-linecap="round"/>${img}</g>`
+      : `<g class="ch-prop-float">${img}</g>`;
+    return [{ x, y: right ? 340 : 430, side: 1, u: faceW(m) / 100, k: 1, svg }];
+  }
+  if (item.slot === 'inear' && item.worn) {
+    const w = 12, h = w * item.ratio; // 얼굴 폭의 1/6
+    const one = (side) => `<image href="${itemUrl(item.worn)}" x="${-w / 2}" y="${-h * 0.62}" width="${w}" height="${h}"${(item.tip === 'left') === (side > 0) ? '' : ' transform="scale(-1 1)"'}/>`;
+    const k = (100 * u) / 74;
+    return [-1, 1].map((side) => { const e = side < 0 ? earL : earR; return { x: e[0] + side * 3 * u, y: e[1] + 6 * u, side, u, k, svg: one(side) }; });
+  }
   if (item.slot === 'inear') {
     out.push({ x: earL[0] - 3 * u, y: earL[1] + 5 * u, side: -1, svg: inearSVG(item, -1) });
     out.push({ x: earR[0] + 3 * u, y: earR[1] + 5 * u, side: 1, svg: inearSVG(item, 1) });
@@ -90,9 +64,6 @@ export function placeItem(item, m) {
     const ex = earL[0] - 2 * u, ey = earL[1] + 8 * u;
     const tip = [(mouth[0] - ex) / u - 15, (mouth[1] - ey) / u + 4];
     out.push({ x: ex, y: ey, side: 1, svg: headsetSVG(item, tip) });
-  } else if (item.slot === 'mic') {
-    const hand = P(m, 'handR') || P(m, 'handL') || [fcx + 60 * u, top[1] + 400 * u];
-    out.push({ x: hand[0], y: hand[1], side: 1, rot: -18, svg: handMicSVG(item) });
   } else if (item.slot === 'acc') {
     const a = item.anchor;
     if (a === 'ears') {
@@ -158,7 +129,7 @@ export function createAvatar(el, opts = {}) {
   function applyAttrs() {
     root.dataset.view = st.view; root.dataset.mood = st.mood;
     root.dataset.outfit = st.equip.outfit || 'outfit-basic';
-    root.classList.toggle('ch-has-cam', st.view === 'stage' || st.view === 'result' || (st.view === 'card' && st.equip.outfit !== 'outfit-basic'));
+    root.classList.toggle('ch-has-cam', st.view === 'stage' || st.view === 'result' || st.view === 'card');
     root.classList.toggle('ch-editing', !!st.editing);
     const c = CHARACTERS.find((x) => x.id === st.character);
     root.setAttribute('aria-label', st.label || `${c?.name || ''} 캐릭터`);
@@ -168,7 +139,8 @@ export function createAvatar(el, opts = {}) {
     const b = st.equip.bg || 'bg-basic';
     if (b !== bgId) {
       bgId = b; root.dataset.bg = b;
-      const layer = div('ch-bg-layer'); layer.innerHTML = stageSVG(b);
+      const layer = div('ch-bg-layer'); const photo = ITEM_BY_ID[b]?.photo;
+      if (photo) { const im = document.createElement('img'); im.className = 'ch-bg-img'; im.alt = ''; im.decoding = 'async'; im.draggable = false; im.src = itemUrl(photo); layer.append(im); } else layer.innerHTML = stageSVG(b);
       if (b === 'bg-cherry') for (let i = 0; i < 14; i++) { const p = div('ch-petal', layer); p.style.left = (i * 7.3 % 100) + '%'; p.style.animationDelay = (-i * 0.9) + 's'; p.style.animationDuration = (6 + (i % 5)) + 's'; }
       const old = [...bg.children]; bg.append(layer);
       requestAnimationFrame(() => { layer.classList.add('on'); setTimeout(() => old.forEach((o) => o.remove()), 700); });
@@ -180,7 +152,9 @@ export function createAvatar(el, opts = {}) {
       const cs = item.colors || ['#fff'];
       const n = item.shape === 'rainbow' ? 5 : 4;
       const frag = document.createDocumentFragment();
-      for (let i = 0; i < n; i++) {
+      // 그림 조명이 있으면 빛줄기 대신 그림을 깔고 천천히 밝기만 바꿈
+      if (item.photo) { const im = document.createElement('img'); im.className = 'ch-light-img'; im.alt = ''; im.draggable = false; im.src = itemUrl(item.photo); frag.append(im); }
+      else for (let i = 0; i < n; i++) {
         const b2 = div('ch-beam'); b2.style.setProperty('--c', cs[i % cs.length]);
         b2.style.left = (8 + i * (84 / (n - 1))) + '%'; b2.style.animationDelay = (-i * 1.3) + 's';
         b2.style.setProperty('--a0', (i < n / 2 ? 14 : -14) + 'deg'); frag.append(b2);
@@ -195,7 +169,7 @@ export function createAvatar(el, opts = {}) {
       spot.style.setProperty('--c', cs[0]);
     }
   }
-  function figVariant() { const o = ITEM_BY_ID[st.equip.outfit]; return o?.variant || EXPR[st.mood]; }
+  function figVariant() { return `${ITEM_BY_ID[st.equip.outfit]?.variant || 'basic'}-${EXPR[st.mood]}`; }
   function renderItems(f) {
     const m = f.meta; if (!m) return;
     const parts = [];
@@ -207,8 +181,8 @@ export function createAvatar(el, opts = {}) {
       for (const p of pl) {
         const fw = p.u * 100;
         const x = p.x + p.side * (a.x || 0) * fw, y = p.y + (a.y || 0) * fw;
-        const rot = (p.rot || 0) + p.side * (a.r || 0);
-        g.push(`<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${(p.u * (a.s || 1)).toFixed(4)})">${p.svg}</g>`);
+        const rot = item.prop === 'stand' ? 0 : (p.rot || 0) + p.side * (a.r || 0); // 스탠드는 늘 똑바로(예전 손 마이크의 회전값 무시)
+        g.push(`<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${((p.k || p.u) * (a.s || 1)).toFixed(4)})">${p.svg}</g>`);
       }
       parts.push(`<g class="ch-item${st.editing === item.id ? ' ch-item-edit' : ''}" data-item="${item.id}">${g.join('')}</g>`);
     }
@@ -219,22 +193,18 @@ export function createAvatar(el, opts = {}) {
     const eyes = [P(m, 'eyeL'), P(m, 'eyeR')]; const u = faceW(m) / 100;
     for (let i = 0; i < 2; i++) { if (!eyes[i]) continue; ts[i].style.left = (eyes[i][0] - 2 * u * (i ? -1 : 1)) + 'px'; ts[i].style.top = (eyes[i][1] + 4 * u) + 'px'; ts[i].style.setProperty('--u', u + 'px'); }
   }
-  let renderTok = 0;
   function renderFigures() {
-    const tk = ++renderTok;
-    const hair = ITEM_BY_ID[st.equip.hair];
-    const v = st.view === 'mini' ? EXPR[st.mood] : figVariant();
+    const v = st.view === 'mini' ? `basic-${EXPR[st.mood]}` : figVariant();
     const m = metaOf(st.character, v);
-    // 아이템은 기준점만 있으면 바로 그림(염색 이미지는 비동기)
     fig.meta = m; renderItems(fig); placeTears(fig, m);
-    dyedUrl(st.character, v, hair).then((url) => { if (tk === renderTok && alive) { setFigureImage(fig, url, m); } });
+    setFigureImage(fig, charUrl(`${st.character}-${v}`), m);
     fig.pos.dataset.variant = v;
-    root.classList.toggle('ch-real-tears', st.view === 'mini' || !ITEM_BY_ID[st.equip.outfit]?.variant);
-    // 표정 카메라: 항상 기본 의상의 표정 사진(기분별)
+    root.classList.add('ch-real-tears');
+    // 표정 카메라: 지금 입은 옷의 얼굴을 크게
     if (root.classList.contains('ch-has-cam')) {
-      const cv = EXPR[st.mood]; const cm = metaOf(st.character, cv);
+      const cv = v; const cm = metaOf(st.character, cv);
       camFig.meta = cm; renderItems(camFig); placeTears(camFig, cm);
-      dyedUrl(st.character, cv, hair).then((url) => { if (tk === renderTok && alive) setFigureImage(camFig, url, cm); });
+      setFigureImage(camFig, charUrl(`${st.character}-${cv}`), cm);
     }
     layout(true);
   }
@@ -243,7 +213,7 @@ export function createAvatar(el, opts = {}) {
     if (!W || !H) return;
     if (!force && W === lastW && H === lastH) return;
     lastW = W; lastH = H;
-    const m = fig.meta || metaOf(st.character, 'neutral');
+    const m = fig.meta || metaOf(st.character, 'basic-neutral');
     let k, x, y;
     if (st.view === 'mini') {
       const fw = faceW(m); k = (Math.min(W, H) * 0.6) / fw;
@@ -262,7 +232,7 @@ export function createAvatar(el, opts = {}) {
       const cwid = Math.round(Math.max(44, Math.min(st.view === 'result' ? 180 : 210, W * (st.view === 'card' ? 0.3 : 0.4), H * 0.34)));
       const chei = Math.round(cwid * 1.15);
       cam.style.width = cwid + 'px'; cam.style.height = chei + 'px';
-      const cm = camFig.meta || metaOf(st.character, EXPR[st.mood]);
+      const cm = camFig.meta || metaOf(st.character, figVariant());
       const fw = faceW(cm); const ck = (cwid * 0.72) / fw; // 얼굴을 크게: 표정 사진(기본 의상)의 옷깃이 다른 의상 위에 보이지 않게
       const cx = (cm.face[0] + cm.face[2]) / 2 * CW, cy = (cm.face[1] + cm.face[3]) / 2 * CH;
       camFig.k = ck;

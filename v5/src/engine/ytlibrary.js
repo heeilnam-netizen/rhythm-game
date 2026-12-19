@@ -6,6 +6,7 @@
 import { packEnv, unpackEnv } from './analyze.js';
 import { storage } from '../core/storage.js';
 import { applyChartConfig, setLocalChartConfig, cleanDiffAll, cleanRank } from './chartconfig.js';
+import { cleanPrices } from '../char/catalog.js';
 import { PUBLIC_URL } from '../online/code.js';
 
 const DB_NAME = 'sb5-yt-library';
@@ -370,7 +371,7 @@ export async function fetchGhLibrary(auth = getGhAuth()) {
 
 function newerConfig(a, b) {
   const ok = (c) => c && ([1, 2, 3].includes(+c.hardStyle) || (c.diff && typeof c.diff === 'object'));
-  const norm = (c) => ({ hardStyle: [1, 2, 3].includes(+c.hardStyle) ? +c.hardStyle : 1, ...(c.diff ? { diff: cleanDiffAll(c.diff) } : {}), ...(c.rank ? { rank: cleanRank(c.rank) } : {}), updatedAt: +c.updatedAt || 0 });
+  const norm = (c) => ({ hardStyle: [1, 2, 3].includes(+c.hardStyle) ? +c.hardStyle : 1, ...(c.diff ? { diff: cleanDiffAll(c.diff) } : {}), ...(c.rank ? { rank: cleanRank(c.rank) } : {}), ...(c.prices ? { prices: cleanPrices(c.prices) } : {}), updatedAt: +c.updatedAt || 0 });
   if (!ok(a)) return ok(b) ? norm(b) : null;
   if (!ok(b)) return norm(a);
   return norm((+b.updatedAt || 0) > (+a.updatedAt || 0) ? b : a);
@@ -394,6 +395,13 @@ export async function setSharedRankConfig(rank) {
   if (!isAdmin()) throw new Error('관리자 로그인이 필요해요.');
   setLocalChartConfig({ rank });
   return pushGhLibrary(null, '순위 가중치 설정 변경');
+}
+
+/** 관리자: 상점 가격 저장 → 모두에게 */
+export async function setSharedPrices(prices) {
+  if (!isAdmin()) throw new Error('관리자 로그인이 필요해요.');
+  setLocalChartConfig({ prices });
+  return pushGhLibrary(null, '상점 가격 변경');
 }
 
 export async function pushGhLibrary(songsList = null, message = 'Update yt-library.json', replace = false) {

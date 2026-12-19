@@ -30,6 +30,8 @@
   background:linear-gradient(180deg,rgba(12,10,40,.92),rgba(18,14,52,.96));border-left:1px solid rgba(148,163,255,.18);border-right:1px solid rgba(148,163,255,.18)}
 .en-lanes{position:relative;flex:1;min-height:0;overflow:hidden}
 .en-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.en-lanebg{position:absolute;inset:0;background:center/cover no-repeat;opacity:.85;pointer-events:none}
+.en-has-video .en-lanebg{display:none}
 .en-bgvideo{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 .en-bgvideo video{width:100%;height:100%;object-fit:cover;opacity:.32}
 .en-keys{flex:0 0 auto;height:clamp(46px,11vh,84px);display:flex;border-top:2px solid rgba(53,224,255,.45);background:#0b0a26}
@@ -150,4 +152,5 @@
 .en-canvas{will-change:transform}
 /* 느린 기기 자동 가벼운 모드 */
 .en-lite .ch-beam,.en-lite .ch-laser,.en-lite .ch-float,.en-lite .ch-petal,.en-lite .ch-crowd,.en-lite .ch-twinkle,.en-lite .ch-p{display:none!important}
+.en-lite .ch-bg-img,.en-lite .ch-light-img,.en-lite .ch-prop-float{animation:none!important}
 .en-lite .ch-main .ch-dance{animation:none!important}

@@ -5,7 +5,7 @@
 // - v4(같은 출처 localStorage 'geonban-rhythm-file-v1')가 있으면 처음 한 번 가져옴(P-32). 원본 키는 지우지 않음
 import { bus } from '../core/bus.js';
 import { storage } from '../core/storage.js';
-import { CHARACTERS, ITEM_BY_ID, DEFAULT_EQUIP, DEFAULT_OWNED, SLOTS, V4_ITEM_MAP, V4_REFUND, V4_CHAR_MAP } from '../char/catalog.js';
+import { CHARACTERS, ITEM_BY_ID, DEFAULT_EQUIP, DEFAULT_OWNED, SLOTS, V4_ITEM_MAP, V4_REFUND, V4_CHAR_MAP, RETIRED_REFUND } from '../char/catalog.js';
 
 export const SCHEMA = 1;
 export const KEY = 'profiles';
@@ -78,6 +78,8 @@ function normalizeRecord(r) {
 export function normalizeProfile(p) {
   p = obj(p);
   const charIds = CHARACTERS.map((c) => c.id);
+  // 판매를 끝낸 아이템(머리 색)은 별로 돌려줌. 이때 owned 에서 빠지므로 한 번만 돌려줌
+  const refund = uniq(arr(p.owned)).reduce((n, id) => n + (Object.hasOwn(RETIRED_REFUND, id) ? RETIRED_REFUND[id] : 0), 0);
   const owned = uniq([...DEFAULT_OWNED, ...arr(p.owned).filter((id) => ITEM_BY_ID[id])]);
   const equip = { ...DEFAULT_EQUIP };
   const pe = obj(p.equip);
@@ -104,7 +106,8 @@ export function normalizeProfile(p) {
     createdAt: int(p.createdAt, Date.now(), 0, 9e15),
     level: levelFromXp(xp).level,
     xp,
-    stars: int(p.stars, 0, 0, 1e9),
+    stars: int(int(p.stars, 0, 0, 1e9) + refund, 0, 0, 1e9),
+    hairRefund: int(p.hairRefund, 0, 0, 1e6) + refund, // 상점에서 안내한 뒤 0
     owned, equip, adjust,
     settings: normalizeSettings(p.settings),
     records,
@@ -219,7 +222,7 @@ function load() {
       const seen = new Set();
       state.list = data.list.map(normalizeProfile).filter((p) => (seen.has(p.id) ? false : seen.add(p.id)));
       state.currentId = state.list.some((p) => p.id === data.currentId) ? data.currentId : (state.list[0]?.id || null);
-      if ((data.schema || 0) < SCHEMA) save();
+      if ((data.schema || 0) < SCHEMA || data.list.some((p) => arr(p?.owned).some((id) => Object.hasOwn(RETIRED_REFUND, id)))) save();
       return;
     }
     // 손상: 원문 보존 후 새로 시작

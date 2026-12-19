@@ -3,7 +3,8 @@ import { h } from '../core/dom.js';
 import { go, toast } from '../core/router.js';
 import { profile, getSettings, saveSettings, seg, stepper, toggle, page, setPref } from './common.js';
 import * as YtLib from '../engine/ytlibrary.js';
-import { diffConfig, DIFF_FIELDS, DIFF_PRESETS, CHORD_LEVELS, rankConfig, RANK_WEIGHTS, RANK_PRESETS, RANK_MODES, RANK_W_MIN, RANK_W_MAX, RANK_W_STEP } from '../engine/chartconfig.js';
+import { diffConfig, DIFF_FIELDS, DIFF_PRESETS, CHORD_LEVELS, rankConfig, priceConfig, RANK_WEIGHTS, RANK_PRESETS, RANK_MODES, RANK_W_MIN, RANK_W_MAX, RANK_W_STEP } from '../engine/chartconfig.js';
+import { ITEMS, SLOTS, BASE_PRICE, PRICE_MIN, PRICE_MAX, cleanPrices } from '../char/catalog.js';
 import { buildCustomChart } from '../engine/chart.js';
 import { ORIGINAL_SONGS, buildOriginalChart } from '../engine/songs.js';
 import { icon } from './icons.js';
@@ -159,13 +160,49 @@ export const settingsScreen = {
           rUpd();
         };
         renderRank();
+        // 상점 가격: 아이템마다 별 가격(모두에게 적용, 이미 산 아이템은 그대로)
+        const priceBox = h('div');
+        const priceFold = fold('상점 가격 정하기', priceBox);
+        let pDraft = priceConfig(); let pSlot = 'lane';
+        const pSaveBtn = h('button', { type: 'button', class: 'btn btn-sm btn-primary' }, '모두에게 저장');
+        const pResetBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, '저장된 값으로 되돌리기');
+        const pBaseBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, '이 종류를 처음 가격으로');
+        const pDirty = h('span', { class: 'ui-hint', style: 'margin:0' });
+        const pUpd = () => { const d = JSON.stringify(cleanPrices(pDraft)) !== JSON.stringify(priceConfig()); pSaveBtn.disabled = !d; pResetBtn.disabled = !d; pDirty.textContent = d ? '바꾼 내용이 아직 저장되지 않았어요.' : '저장된 가격이에요.'; priceFold.note(d); };
+        const pItems = () => ITEMS.filter((i) => i.slot === pSlot && BASE_PRICE[i.id] > 0);
+        pSaveBtn.addEventListener('click', async () => {
+          pSaveBtn.disabled = true; pSaveBtn.textContent = '저장 중…';
+          try { await YtLib.setSharedPrices(cleanPrices(pDraft)); toast('상점 가격을 저장했어요. 다른 기기는 새로고침하면 적용돼요.', { kind: 'good' }); }
+          catch (e) { toast(e?.message || '저장하지 못했어요.', { kind: 'warn' }); }
+          pSaveBtn.textContent = '모두에게 저장'; pDraft = priceConfig(); renderPrices();
+        });
+        pResetBtn.addEventListener('click', () => { pDraft = priceConfig(); renderPrices(); });
+        pBaseBtn.addEventListener('click', () => { for (const i of pItems()) delete pDraft[i.id]; renderPrices(); });
+        const slotSel = h('select', { class: 'ui-input', style: 'max-width:180px', 'aria-label': '상점 종류', id: 'admPriceSlot' }, ...SLOTS.map((x) => h('option', { value: x.id }, x.label)));
+        slotSel.value = pSlot; slotSel.addEventListener('change', () => { pSlot = slotSel.value; renderPrices(); });
+        const pList = h('div');
+        const renderPrices = () => {
+          pList.replaceChildren(...pItems().map((i) => {
+            const inp = h('input', { class: 'ui-input', type: 'number', inputmode: 'numeric', min: PRICE_MIN, max: PRICE_MAX, step: 10, value: pDraft[i.id] ?? BASE_PRICE[i.id], 'aria-label': `${i.name} 가격(별)`, 'data-price': i.id, style: 'width:110px;text-align:right' });
+            inp.addEventListener('input', () => { const v = parseInt(inp.value, 10); if (Number.isFinite(v)) pDraft[i.id] = v; else delete pDraft[i.id]; pUpd(); });
+            inp.addEventListener('change', () => { pDraft = cleanPrices(pDraft); inp.value = pDraft[i.id] ?? BASE_PRICE[i.id]; pUpd(); });
+            return h('div', { class: 'ui-set-row ui-diffcfg-row' }, h('div', { class: 'ui-set-text' }, h('b', null, i.name), h('small', null, `처음 가격 ★${BASE_PRICE[i.id]}`)), h('span', { style: 'display:inline-flex;align-items:center;gap:6px;flex:none' }, '★', inp));
+          }));
+          pUpd();
+        };
+        priceBox.replaceChildren(
+          h('p', { class: 'ui-hint', style: 'margin:0 0 6px' }, `저장하면 모든 사람의 상점 가격이 바뀌어요. 이미 산 아이템은 그대로예요. (★${PRICE_MIN}~${PRICE_MAX})`),
+          h('div', { class: 'ui-diffcfg card' }, h('div', { class: 'ui-btn-row', style: 'margin:0 0 8px;flex-wrap:wrap;align-items:center' }, slotSel, pBaseBtn), pList),
+          h('div', { class: 'ui-btn-row', style: 'margin:8px 0;flex-wrap:wrap;align-items:center' }, pSaveBtn, pResetBtn, pDirty));
+        renderPrices();
         ghGroup.replaceChildren(
           h('h2', { class: 'ui-set-h' }, '관리자 (악보 올리기)'),
           row('online', `@${auth.user} 관리자로 로그인됨`, (days != null ? (days <= 14 ? `⚠ 열쇠(토큰)가 ${Math.max(0, days)}일 뒤 끝나요. 새로 만들어 다시 로그인해 주세요. · ` : `열쇠 남은 기간 ${days}일 · `) : '') + '악보 목록(PC 실행기에서는 게임 파일도)을 올려요.', null),
           h('div', { class: 'ui-btn-row', style: 'margin:4px 0 8px' }, syncBtn, bkBtn, outBtn),
           row('music', '자동 업로드', '유튜브 곡을 분석하거나 지울 때마다 바로 GitHub에 반영해요.', toggle({ label: '자동 업로드', checked: auth.autoUpload !== false, onChange: (v) => YtLib.setGhAuth({ autoUpload: v }) })),
           styleFold,
-          rankFold
+          rankFold,
+          priceFold
         );
       } else {
         const repoInp = h('input', { class: 'ui-input', id: 'ghRepo', type: 'text', value: auth.repo, placeholder: 'owner/repo', autocomplete: 'off' });

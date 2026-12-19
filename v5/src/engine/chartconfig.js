@@ -2,6 +2,7 @@
 // diff: 보통·어려움 난이도를 항목별로 자세히. (예전 hardStyle 1·2·3 은 옛 기기 호환용으로만 남김)
 import { storage } from '../core/storage.js';
 import { PUBLIC_URL } from '../online/code.js';
+import { cleanPrices, applyPrices } from '../char/catalog.js';
 
 export const HARD_STYLES = {
   1: { name: '반박 허용', desc: '박과 박 사이(8분음표)에도 실제 소리가 있으면 노트. 리듬이 촘촘해져요.' },
@@ -78,6 +79,8 @@ const KEY = 'chart-config';
 let cfg = { hardStyle: 1, ...(storage.get(KEY, null) || {}) };
 const valid = (n) => [1, 2, 3].includes(+n);
 /** 곡별 통합 순위 설정(가중치·목록 방식) */
+export function priceConfig() { return cleanPrices(cfg.prices); } // 상점 가격(기본과 다른 것만)
+applyPrices(cfg.prices);
 export function rankConfig() { return cleanRank(cfg.rank); }
 
 export function chartStyle() { return valid(cfg.hardStyle) ? +cfg.hardStyle : 1; }
@@ -95,12 +98,14 @@ export function diffSig(d) {
 export function applyChartConfig(c) {
   if (!c || !(valid(c.hardStyle) || c.diff)) return;
   if ((+c.updatedAt || 0) < (+cfg.updatedAt || 0)) return;
-  cfg = { hardStyle: valid(c.hardStyle) ? +c.hardStyle : chartStyle(), ...(c.diff ? { diff: cleanDiffAll(c.diff) } : {}), ...(c.rank ? { rank: cleanRank(c.rank) } : {}), updatedAt: +c.updatedAt || 0 };
+  cfg = { hardStyle: valid(c.hardStyle) ? +c.hardStyle : chartStyle(), ...(c.diff ? { diff: cleanDiffAll(c.diff) } : {}), ...(c.rank ? { rank: cleanRank(c.rank) } : {}), ...(c.prices ? { prices: cleanPrices(c.prices) } : {}), updatedAt: +c.updatedAt || 0 };
+  applyPrices(cfg.prices);
   storage.set(KEY, cfg);
 }
 /** 이 기기에서 바로 바꾸기(관리자) */
 export function setLocalChartConfig(c) {
-  cfg = { hardStyle: valid(c.hardStyle) ? +c.hardStyle : chartStyle(), diff: c.diff ? cleanDiffAll(c.diff) : diffConfig(), rank: c.rank ? cleanRank(c.rank) : rankConfig(), updatedAt: Date.now() };
+  cfg = { hardStyle: valid(c.hardStyle) ? +c.hardStyle : chartStyle(), diff: c.diff ? cleanDiffAll(c.diff) : diffConfig(), rank: c.rank ? cleanRank(c.rank) : rankConfig(), prices: c.prices ? cleanPrices(c.prices) : priceConfig(), updatedAt: Date.now() };
+  applyPrices(cfg.prices);
   storage.set(KEY, cfg);
   return { ...cfg };
 }

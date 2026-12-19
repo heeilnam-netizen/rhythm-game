@@ -4,11 +4,24 @@ import { bus } from '../core/bus.js';
 import { go, toast, confirmDialog } from '../core/router.js';
 import { Profiles } from '../data/profiles.js';
 import { SLOTS, ITEMS, ITEM_BY_ID, OPTIONAL_SLOTS, DEFAULT_EQUIP, ADJUSTABLE_SLOTS, itemsOf } from './catalog.js';
-import { createAvatar, charUrl } from './avatar.js';
+import { createAvatar, charUrl, itemUrl } from './avatar.js';
 import { itemIconSVG } from './art.js';
+import { laneArt, LANE_THEMES, LANE_BASE_BG } from './lanes.js';
 
 const MOOD_BTNS = [['hype', '신남'], ['happy', '웃음'], ['basic', '기본'], ['worry', '걱정'], ['cry', '울음']];
 const ZERO = { x: 0, y: 0, s: 1, r: 0 };
+
+// 건반 배경 미리보기: 실제 노트판처럼 줄·노트·판정선을 얹어 보여 줌
+function laneDemo(it, big) {
+  const art = laneArt(it.theme); const line = LANE_THEMES[it.theme]?.line || '34,211,238';
+  const n = 5; const kind = ['w', 'b', 'c', 'b', 'w'];
+  const notes = big ? [[0, 12], [2, 24], [1, 38], [4, 50], [3, 63], [0, 74]] : [[0, 18], [2, 38], [3, 58]];
+  return h('div', { class: 'ch-lanedemo' + (big ? ' is-big' : ''), style: { background: LANE_BASE_BG } },
+    art ? h('div', { class: 'ch-lanedemo-bg', style: { backgroundImage: `url("${art}")` } }) : null,
+    ...Array.from({ length: n - 1 }, (_, i) => h('i', { class: 'ch-ld-sep', style: { left: `${(i + 1) * 100 / n}%` } })),
+    ...notes.map(([l, y]) => h('i', { class: 'ch-ld-note is-' + kind[l], style: { left: `${l * 100 / n + 1.4}%`, width: `${100 / n - 2.8}%`, top: `${y}%` } })),
+    h('i', { class: 'ch-ld-line', style: { background: `rgb(${line})`, boxShadow: `0 0 8px rgb(${line})` } }));
+}
 
 export const shopScreen = {
   tab: 'shop',
@@ -22,6 +35,7 @@ export const shopScreen = {
     const prof = () => Profiles.current();
 
     const preview = h('div', { class: 'ch-preview' });
+    const lanePrev = h('div', { class: 'ch-laneprev', hidden: true });
     const tryBar = h('div', { class: 'ch-try', hidden: true });
     const moodBar = h('div', { class: 'ch-moodbar', role: 'group', 'aria-label': '표정 미리 보기' });
     const wallet = h('span', { class: 'ch-wallet' });
@@ -37,6 +51,7 @@ export const shopScreen = {
         tabs, msg, adjBox, grid)));
 
     const av = createAvatar(preview, { character: p0.character, equip: p0.equip, adjust: p0.adjust, view: 'card', mood });
+    preview.append(lanePrev);
 
     for (const [m, label] of MOOD_BTNS) moodBar.append(h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-mood': m, onclick: () => { mood = m; av.setMood(m); syncMood(); } }, label));
     function syncMood() { moodBar.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mood === mood))); }
@@ -71,11 +86,14 @@ export const shopScreen = {
       // 미리보기
       const target = adjTarget(p);
       av.update({ character: p.character, equip: previewEquip(p), adjust: adjustOf(p), editing: target, onAdjust: (a) => { draft = { itemId: target, a }; syncSliders(); } });
+      const isLane = slot === 'lane';
+      lanePrev.hidden = !isLane; moodBar.hidden = isLane;
+      if (isLane) lanePrev.replaceChildren(laneDemo(ITEM_BY_ID[previewEquip(p).lane], true));
       // 입어 보는 중 표시
       if (sel && !p.owned.includes(sel)) {
         const it = ITEM_BY_ID[sel]; const short = it.price - p.stars;
         tryBar.hidden = false;
-        tryBar.replaceChildren(h('span', null, `입어 보는 중: ${it.name}`),
+        tryBar.replaceChildren(h('span', null, `${it.slot === 'lane' ? '미리 보는 중' : '입어 보는 중'}: ${it.name}`),
           h('button', { type: 'button', class: 'btn btn-primary btn-sm', disabled: short > 0 || null, onclick: () => buy(it) }, short > 0 ? `별 ${short} 부족` : `★${it.price} 사기`),
           h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': '입어 보기 그만', onclick: () => { sel = null; draft = null; render(); } }, '✕'));
       } else tryBar.hidden = true;
@@ -84,8 +102,9 @@ export const shopScreen = {
 
     function thumb(p, it) {
       const t = h('div', { class: 'ch-thumb', 'aria-hidden': 'true' });
-      if (it.slot === 'outfit') t.append(h('img', { class: 'ch-thumb-img', alt: '', src: charUrl(`${p.character}-${it.variant || 'neutral'}`) }));
-      else if (it.slot === 'hair') t.append(h('span', { class: 'ch-swatch', style: { background: it.color ? (it.ombre ? `linear-gradient(180deg,#2a1f22 0 35%,${it.color})` : `radial-gradient(circle at 35% 30%,#fff8,${it.color} 45%,#0006)`) : `radial-gradient(circle at 35% 30%,#fff5,#2a1f22 55%)` } }));
+      if (it.slot === 'outfit') t.append(h('img', { class: 'ch-thumb-img', alt: '', src: charUrl(`${p.character}-${it.variant}-neutral`) }));
+      else if (it.slot === 'lane') t.append(laneDemo(it));
+      else if (it.photo || it.shop) t.append(h('img', { class: 'ch-thumb-img' + (it.slot === 'bg' ? ' ch-thumb-cover' : ''), alt: '', loading: 'lazy', src: itemUrl(it.photo || it.shop) }));
       else t.innerHTML = itemIconSVG(it);
       return t;
     }
@@ -97,16 +116,16 @@ export const shopScreen = {
       if (on) {
         btn = OPTIONAL_SLOTS.includes(it.slot)
           ? h('button', { type: 'button', class: 'btn btn-ghost', onclick: (e) => { e.stopPropagation(); equip(it.slot, null); } }, '빼기')
-          : it.id === DEFAULT_EQUIP[it.slot] ? h('button', { type: 'button', class: 'btn btn-ghost', disabled: true }, '입고 있어요')
+          : it.id === DEFAULT_EQUIP[it.slot] ? h('button', { type: 'button', class: 'btn btn-ghost', disabled: true }, it.slot === 'lane' ? '쓰고 있어요' : '입고 있어요')
             : h('button', { type: 'button', class: 'btn btn-ghost', onclick: (e) => { e.stopPropagation(); equip(it.slot, DEFAULT_EQUIP[it.slot]); } }, '기본으로');
       } else if (owned) btn = h('button', { type: 'button', class: 'btn btn-primary', onclick: (e) => { e.stopPropagation(); equip(it.slot, it.id); } }, it.slot === 'outfit' ? '입기' : '쓰기');
       else btn = h('button', { type: 'button', class: 'btn btn-primary', disabled: short > 0 || null, 'aria-label': `${it.name} 별 ${it.price}개에 사기`, onclick: (e) => { e.stopPropagation(); buy(it); } }, `★${it.price} 사기`);
-      const c = h('div', { class: 'ch-card' + (on ? ' is-on' : '') + (sel === it.id ? ' is-sel' : ''), 'data-item': it.id, tabindex: '0', role: 'button', 'aria-label': `${it.name} 입어 보기`, onclick: () => tryOn(it), onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tryOn(it); } } },
+      const c = h('div', { class: 'ch-card' + (on ? ' is-on' : '') + (sel === it.id ? ' is-sel' : ''), 'data-item': it.id, tabindex: '0', role: 'button', 'aria-label': `${it.name} ${it.slot === 'lane' ? '미리 보기' : '입어 보기'}`, onclick: () => tryOn(it), onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tryOn(it); } } },
         thumb(p, it),
         h('div', { class: 'ch-card-name' }, it.name),
         h('div', { class: 'ch-card-desc' }, it.desc),
         h('div', { class: 'ch-card-foot' },
-          on ? h('span', { class: 'ch-state ch-state-on' }, '착용 중') : owned ? h('span', { class: 'ch-state ch-state-own' }, it.price ? '가지고 있음' : '기본') : h('span', { class: 'ch-price' + (short > 0 ? ' is-short' : '') }, `★ ${it.price}`)),
+          on ? h('span', { class: 'ch-state ch-state-on' }, it.slot === 'lane' ? '사용 중' : '착용 중') : owned ? h('span', { class: 'ch-state ch-state-own' }, it.price ? '가지고 있음' : '기본') : h('span', { class: 'ch-price' + (short > 0 ? ' is-short' : '') }, `★ ${it.price}`)),
         !owned && short > 0 ? h('div', { class: 'ch-need' }, `별 ${short}개 더 모으면 살 수 있어요`) : null,
         btn);
       return c;
@@ -124,12 +143,13 @@ export const shopScreen = {
     async function buy(it) {
       const p = prof();
       if (p.owned.includes(it.id)) return;
+      const price = it.price; // 확인 창이 떠 있는 동안 관리자 가격이 바뀌어도 본 가격으로
       if (p.stars < it.price) { setMsg(`별이 ${it.price - p.stars}개 부족해요.`, 'err'); return; }
       const ok = await confirmDialog(`${it.name}을(를) 별 ${it.price}개로 살까요?\n남는 별: ${p.stars - it.price}개`, { ok: '살래요', cancel: '아니요', title: '사기' });
       if (!ok) return;
       let done = false;
-      Profiles.update((q) => { if (q.stars >= it.price && !q.owned.includes(it.id)) { q.stars -= it.price; q.owned.push(it.id); q.equip[it.slot] = it.id; done = true; } });
-      if (done) { toast(`${it.name}을(를) 샀어요!`, { kind: 'ok' }); setMsg(`${it.name}을(를) 샀고 바로 착용했어요.`, 'ok'); sel = null; }
+      Profiles.update((q) => { if (q.stars >= price && !q.owned.includes(it.id)) { q.stars -= price; q.owned.push(it.id); q.equip[it.slot] = it.id; done = true; } });
+      if (done) { toast(`${it.name}을(를) 샀어요!`, { kind: 'ok' }); setMsg(`${it.name}을(를) 샀고 바로 ${it.slot === 'lane' ? '적용' : '착용'}했어요.`, 'ok'); sel = null; }
       render();
     }
 
@@ -176,6 +196,10 @@ export const shopScreen = {
 
     const off = bus.on('profile:changed', (p) => { if (!p) go('profiles', {}, { replace: true }); });
     render();
+    if (p0.hairRefund > 0) {
+      setMsg(`머리 색 판매가 끝나서, 샀던 머리 색 값 별 ${p0.hairRefund.toLocaleString('ko-KR')}개를 돌려드렸어요.`, 'ok');
+      Profiles.update((q) => { q.hairRefund = 0; });
+    }
     return () => { off(); av.destroy(); };
   },
   // 저장 안 한 위치 조정이 있으면 확인

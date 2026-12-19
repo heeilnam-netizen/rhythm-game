@@ -23,7 +23,7 @@ export function cleanPlayer(p = {}) {
   const chars = CHARACTERS.map((c) => c.id);
   const items = new Set(ITEMS.map((i) => i.id));
   const equip = {};
-  if (p.equip && typeof p.equip === 'object') for (const k of ['outfit', 'hair', 'inear', 'mic', 'acc', 'light', 'bg']) { const v = p.equip[k]; if (typeof v === 'string' && (items.size === 0 || items.has(v))) equip[k] = v.slice(0, 40); }
+  if (p.equip && typeof p.equip === 'object') for (const k of ['outfit', 'inear', 'mic', 'acc', 'light', 'bg', 'lane']) { const v = p.equip[k]; if (typeof v === 'string' && (items.size === 0 || items.has(v))) equip[k] = v.slice(0, 40); }
   const adjust = {};
   if (p.adjust && typeof p.adjust === 'object') for (const [k, a] of Object.entries(p.adjust).slice(0, 20)) { if (a && typeof a === 'object') adjust[str(k, 40)] = { x: num(a.x, -500, 500), y: num(a.y, -500, 500), s: num(a.s, 0.2, 5, 1), r: num(a.r, -360, 360) }; }
   return { name: str(p.name, 16) || '친구', character: chars.includes(p.character) ? p.character : (chars[0] || 'ari'), equip, adjust };
