@@ -58,13 +58,17 @@ export const songsScreen = {
     let ytSongs = [];
     YtLib.loadYtLibrary().then((rows) => { ytSongs = rows || []; renderList(); }).catch(() => {});
     let tops = new Map();
-    Scores.loadTops().then((t) => { tops = t.tops; if (list.isConnected) renderList(); }).catch(() => {});
+    let bestAny = new Map(); // 곡마다 설정과 상관없이 가장 높은 점수
+    Scores.loadTops().then((t) => { tops = t.tops; for (const e of t.all) { const k = Scores.parseBoard(e.board)?.song; if (k && !(bestAny.get(k)?.score >= e.score)) bestAny.set(k, e); } if (list.isConnected) renderList(); }).catch(() => {});
     // 이 곡의 지금 난이도·건반 수 점수판 1위
     const topLine = (songKey) => {
       const diff = opts.getDifficulty(); const k = getSettings().keys;
       const b = Scores.boardKey({ songKey: `${songKey}:${diff}:${k}k`, chartSig: diff !== 'easy' ? diffSig(diffConfig()[diff]) : '' });
       const e = b && tops.get(b);
-      return e ? h('span', { class: 'ui-song-top' }, '🏆 ', e.name, ' ', fmtNum(e.score)) : null;
+      if (e) return h('span', { class: 'ui-song-top' }, '🏆 ', e.name, ' ', fmtNum(e.score));
+      // 지금 설정엔 기록이 없지만 다른 설정엔 있음: 어떤 설정인지 같이 보여 줌
+      const o = bestAny.get(songKey); if (!o) return null; const pb = Scores.parseBoard(o.board);
+      return h('span', { class: 'ui-song-top is-other' }, '🏆 ', o.name, ' ', fmtNum(o.score), ` (${DIFFS.find((d) => d.id === pb.diff)?.label || pb.diff}·${pb.keys}건반)`);
     };
 
     function renderList() {

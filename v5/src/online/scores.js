@@ -11,6 +11,8 @@ const KIND = 30078;
 const TAG_ALL = 'kbrg5s';
 const KEY_SK = 'score-sk';
 const KEY_MINE = 'score-mine';
+const KEY_SEEN = 'score-seen';   // 한 번이라도 받아 본 점수: 인터넷이 느려 일부만 받아도 사라져 보이지 않게
+const KEY_OUT = 'score-out';     // 내 점수를 온라인에 올렸는지 { 점수판|아이디: { ts, ok } }
 
 function relays() {
   try {
@@ -52,16 +54,16 @@ export function boardKey(r) {
 // relay 하나에 연결해서 보내기/받기 (짧게 쓰고 닫음)
 function talk(url, msgs, { onEvent, timeoutMs = 4000, waitOk = 0 } = {}) {
   return new Promise((resolve) => {
-    let ws; let done = false; let oks = 0; const subs = new Set();
-    const end = () => { if (done) return; done = true; try { ws.close(); } catch {} resolve(); };
+    let ws; let done = false; let oks = 0; let good = 0; const subs = new Set();
+    const end = () => { if (done) return; done = true; try { ws.close(); } catch {} resolve(good); };
     const timer = setTimeout(end, timeoutMs);
-    try { ws = new WebSocket(url); } catch { clearTimeout(timer); resolve(); return; }
+    try { ws = new WebSocket(url); } catch { clearTimeout(timer); resolve(0); return; }
     ws.onopen = () => { for (const m of msgs) { if (m[0] === 'REQ') subs.add(m[1]); ws.send(JSON.stringify(m)); } };
     ws.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m[0] === 'EVENT' && subs.has(m[1])) onEvent?.(m[2]);
       else if (m[0] === 'EOSE') { subs.delete(m[1]); if (!subs.size && !waitOk) { clearTimeout(timer); end(); } }
-      else if (m[0] === 'OK') { oks++; if (waitOk && oks >= waitOk && !subs.size) { clearTimeout(timer); end(); } }
+      else if (m[0] === 'OK') { oks++; if (m[2] === true || /duplicate|replaced|newer/i.test(String(m[3] || ''))) good++; if (waitOk && oks >= waitOk && !subs.size) { clearTimeout(timer); end(); } }
     };
     ws.onerror = () => { clearTimeout(timer); end(); };
     ws.onclose = () => { clearTimeout(timer); end(); };
@@ -104,8 +106,10 @@ export function weightedScore(e, w) {
   return Math.round(e.score * f);
 }
 /** 모든 곡의 통합 순위. rank = { w, mode }. 돌려줌: [{ song, title, lastAt, rows:[{ ...entry, diff, keys, wscore, others? }] }] */
-export async function loadSongRankings(rank) {
-  const { all } = await loadTops();
+export async function loadSongRankings(rank, opts) { return rankSongs((await loadTops(opts)).all, rank); }
+/** 이 기기에 남아 있는 점수로 바로 만든 순위(인터넷을 기다리지 않음) */
+export function cachedSongRankings(rank) { return rankSongs(localScores().all, rank); }
+function rankSongs(all, rank) {
   const bySong = new Map();
   for (const e of all) {
     const b = parseBoard(e.board); if (!b) continue;
@@ -139,6 +143,27 @@ function bestOf(list) {
   return [...m.values()];
 }
 
+// 이 기기에 남아 있는 점수(전에 받은 것 + 내 것)
+function localScores() {
+  const seen = storage.get(KEY_SEEN, null) || {};
+  const hidden = Array.isArray(seen.hidden) ? seen.hidden : []; const hid = new Set(hidden);
+  const all = bestOf([...(Array.isArray(seen.entries) ? seen.entries : []), ...Object.values(storage.get(KEY_MINE, {}) || {})]).filter((e) => !hid.has(e.board + '|' + e.id));
+  return { all, hidden };
+}
+function remember(list, hidden) {
+  const entries = [...list].sort((a, b) => b.at - a.at).slice(0, 2000);
+  storage.set(KEY_SEEN, { entries, hidden });
+}
+// 새로 받은 것 + 백업 + 전에 받은 것 + 내 것. 숨긴 기록은 뺌
+function mergeScores(relay, bk) {
+  const loc = localScores();
+  const hidden = bk.ok ? bk.hidden : [...new Set([...bk.hidden, ...loc.hidden])];
+  const hid = new Set(hidden);
+  const all = bestOf([...relay, ...bk.entries, ...loc.all]).filter((e) => !hid.has(e.board + '|' + e.id));
+  remember(all, hidden);
+  return all;
+}
+
 let backupCache = null; let backupAt = 0;
 /** GitHub 에 백업된 점수(scores.json) — 모두가 읽음 */
 export async function loadBackup() {
@@ -150,13 +175,12 @@ export async function loadBackup() {
       const r = await fetch(u, { cache: 'no-cache', signal: ctl.signal }); clearTimeout(t);
       if (!r.ok) continue;
       const j = await r.json();
-      backupCache = { entries: Array.isArray(j.entries) ? j.entries : [], hidden: Array.isArray(j.hidden) ? j.hidden : [] };
+      backupCache = { entries: Array.isArray(j.entries) ? j.entries : [], hidden: Array.isArray(j.hidden) ? j.hidden : [], ok: true };
       backupAt = Date.now();
       return backupCache;
     } catch {}
   }
-  backupCache = { entries: [], hidden: [] }; backupAt = Date.now();
-  return backupCache;
+  return { entries: [], hidden: [], ok: false }; // 못 받음: 기억해 두지 않고 다음에 다시 시도
 }
 
 /** relay 들에서 점수 모으기. board 를 주면 그 점수판만, 없으면 전부 */
@@ -172,24 +196,20 @@ export async function fetchRelayScores(board = null, timeoutMs = 3500) {
 /** 점수판 하나: relay + 백업 + 내 기기 기록을 합쳐 높은 순 */
 export async function loadBoard(board) {
   const [relay, bk] = await Promise.all([fetchRelayScores(board).catch(() => []), loadBackup()]);
-  const mine = Object.values(storage.get(KEY_MINE, {}) || {}).filter((e) => e.board === board);
-  const hidden = new Set(bk.hidden || []);
-  return bestOf([...relay, ...bk.entries.filter((e) => e.board === board), ...mine])
-    .filter((e) => !hidden.has(e.board + '|' + e.id))
+  return mergeScores(relay, bk).filter((e) => e.board === board)
     .sort((a, b) => b.score - a.score || a.at - b.at);
 }
 
 /** 모든 점수판의 1위 (곡 목록 표시용) */
 let topCache = null; let topAt = 0;
-export async function loadTops() {
-  if (topCache && Date.now() - topAt < 60000) return topCache;
+export async function loadTops({ force = false } = {}) {
+  if (!force && topCache && Date.now() - topAt < 60000) return topCache;
   const [relay, bk] = await Promise.all([fetchRelayScores(null).catch(() => []), loadBackup()]);
-  const mine = Object.values(storage.get(KEY_MINE, {}) || {});
-  const hidden = new Set(bk.hidden || []);
-  const all = bestOf([...relay, ...bk.entries, ...mine]).filter((e) => !hidden.has(e.board + '|' + e.id));
+  const all = mergeScores(relay, bk);
   const tops = new Map();
   for (const e of all) { const o = tops.get(e.board); if (!o || e.score > o.score) tops.set(e.board, e); }
-  topCache = { tops, all }; topAt = Date.now();
+  topCache = { tops, all }; topAt = relay.length ? Date.now() : Date.now() - 55000; // 못 받았으면 5초 뒤 다시 시도
+  resendPending().catch(() => {});
   return topCache;
 }
 
@@ -208,13 +228,39 @@ export async function submitScore(result, profile) {
   const best = prev && prev.score > entry.score ? { ...prev, name: entry.name, char: entry.char } : entry;
   mine[k] = best; storage.set(KEY_MINE, mine);
   topCache = null;
-  const ev = await signEvent({
-    kind: KIND, pubkey: s.pubkey, created_at: Math.floor(Date.now() / 1000),
-    tags: [['d', `${TAG_ALL}:${board}:${profile.id}`], ['t', TAG_ALL], ['t', `${TAG_ALL}-${board}`]],
-    content: JSON.stringify({ v: 1, board, pid: profile.id, name: best.name, char: best.char, score: best.score, rank: best.rank, acc: best.acc, combo: best.combo, title: best.title, ...(best.dev ? { dev: best.dev } : {}), ...(best.speed ? { speed: best.speed } : {}) }),
-  }, s);
-  await Promise.all(relays().map((url) => talk(url, [['EVENT', ev]], { waitOk: 1, timeoutMs: 5000 })));
+  await publish(s, best, profile.id, Math.floor(Date.now() / 1000));
   return { board, entry: best, improved: best === entry };
+}
+
+// 점수 하나를 올리고, 몇 곳이 받았는지 적어 둠(2곳 이상이면 올라간 것으로 봄)
+async function publish(s, best, pid, ts) {
+  const k = best.board + '|' + pid;
+  const mark = (ok) => { const out = storage.get(KEY_OUT, {}) || {}; if (ok && out[k]?.ts > ts) return; out[k] = { ts, ok }; storage.set(KEY_OUT, out); };
+  mark(false);
+  const ev = await signEvent({
+    kind: KIND, pubkey: s.pubkey, created_at: ts,
+    tags: [['d', `${TAG_ALL}:${best.board}:${pid}`], ['t', TAG_ALL], ['t', `${TAG_ALL}-${best.board}`]],
+    content: JSON.stringify({ v: 1, board: best.board, pid, name: best.name, char: best.char, score: best.score, rank: best.rank, acc: best.acc, combo: best.combo, title: best.title, ...(best.dev ? { dev: best.dev } : {}), ...(best.speed ? { speed: best.speed } : {}) }),
+  }, s);
+  const got = await Promise.all(relays().map((url) => talk(url, [['EVENT', ev]], { waitOk: 1, timeoutMs: 5000 })));
+  const n = got.filter((g) => g > 0).length;
+  if (n >= Math.min(2, relays().length)) mark(true);
+  return n;
+}
+
+/** 인터넷이 끊기거나 화면을 일찍 나가서 못 올라간 내 점수를 다시 올림(게임을 켤 때마다 한 번) */
+let resent = false;
+export async function resendPending({ again = false } = {}) {
+  if (resent && !again) return 0; resent = true;
+  const mine = storage.get(KEY_MINE, {}) || {}; const out = storage.get(KEY_OUT, {}) || {};
+  const s = signer(); let sent = 0;
+  for (const [k, e] of Object.entries(mine)) {
+    if (out[k]?.ok || !e?.board || !String(e.id).startsWith(s.pubkey + ':')) continue;
+    // 처음 기록한 시각 그대로 올려서 날짜가 바뀌거나 더 새 기록을 덮지 않게 함
+    if (await publish(s, e, e.id.slice(s.pubkey.length + 1), out[k]?.ts || Math.floor((e.at || Date.now()) / 1000))) sent++;
+    if (sent >= 40) break;
+  }
+  return sent;
 }
 
 /** 이 기기 사람의 점수판 아이디(내 기록 강조용) */

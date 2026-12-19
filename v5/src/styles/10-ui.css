@@ -477,7 +477,8 @@ body.shell-off #shellHeader,body.shell-off #shellTabs{display:none}
 .ui-rk-chip.is-dim{background:rgba(255,255,255,.1);opacity:.85}
 .ui-rk-raw{font-size:.75em;opacity:.75}
 .ui-rk-w{font-variant-numeric:tabular-nums;font-size:1.05em;padding-top:1px}
-.ui-rk-more{align-self:flex-start;margin-top:2px}
+.ui-song-top.is-other{opacity:.6}
+.ui-rk-others{grid-column:1/-1}
 .ui-rk-others .ui-rk-list{padding:4px 0 0}
 .ui-rk-others .ui-rk-row{grid-template-columns:0 minmax(0,1fr) auto auto}
 /* 새 버전 알림 */

@@ -35,7 +35,7 @@ export function renderSongRankings(box, { me = '' } = {}) {
 
   const row = (e, i, sub = false) => {
     const isMe = e.id === me;
-    const othersBox = h('div', { class: 'ui-rk-others', hidden: true });
+    const othersBox = h('div', { class: 'ui-rk-others', hidden: false });
     const li = h('li', { class: 'ui-rk-row' + (isMe ? ' is-me' : '') + (sub ? ' is-sub' : '') },
       h('span', { class: 'ui-lb-pos' }, sub ? '' : String(i + 1)),
       h('div', { class: 'ui-rk-who' },
@@ -49,13 +49,9 @@ export function renderSongRankings(box, { me = '' } = {}) {
         catch (err) { toast(err?.message || '숨기지 못했어요.', { kind: 'warn' }); }
       } }, '✕') : null);
     if (!sub && e.others?.length) {
-      const btn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost ui-rk-more' }, `다른 설정 기록 ${e.others.length}개`);
-      btn.addEventListener('click', () => {
-        othersBox.hidden = !othersBox.hidden;
-        if (!othersBox.hidden && !othersBox.firstChild) othersBox.append(h('ol', { class: 'ui-rk-list' }, e.others.map((o) => row(o, 0, true))));
-        btn.textContent = othersBox.hidden ? `다른 설정 기록 ${e.others.length}개` : '접기';
-      });
-      li.querySelector('.ui-rk-who').append(btn, othersBox);
+      // 곡 고르기에 나온 점수가 여기서 안 보인다는 혼란이 있어서, 다른 설정 기록도 접지 않고 바로 보여 줌
+      othersBox.append(h('small', { class: 'ui-rk-raw' }, `${e.name}의 다른 설정 기록`), h('ol', { class: 'ui-rk-list' }, e.others.map((o) => row(o, 0, true))));
+      li.append(othersBox);
     }
     return li;
   };
@@ -76,15 +72,23 @@ export function renderSongRankings(box, { me = '' } = {}) {
   };
 
   const list = h('div', { class: 'ui-rk-songs' });
+  const state = h('p', { class: 'ui-hint', role: 'status', style: 'margin:4px 0 0;min-height:1.4em' });
   const draw = () => {
     if (!songs) return;
     const shown = filter === 'mine' ? songs.filter((s) => s.rows.some((e) => e.id === me || e.others?.some((o) => o.id === me))) : songs;
     list.replaceChildren(...(shown.length ? shown.map(songCard) : [h('p', { class: 'ch-empty' }, filter === 'mine' ? '아직 내가 기록한 곡이 없어요.' : '아직 아무도 기록하지 않았어요. 곡을 클리어하면 여기에 나와요.')]));
   };
   const load = async () => {
-    list.replaceChildren(h('p', { class: 'ui-dim' }, '순위를 불러오는 중…'));
-    try { Scores.clearBackupCache(); songs = await Scores.loadSongRankings(cfg); draw(); }
-    catch { list.replaceChildren(h('p', { class: 'ui-dim' }, '순위를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.')); }
+    // 이 기기에 남아 있는 점수를 먼저 보여 주고, 새 점수를 받으면 바꿔 그림
+    const before = Scores.cachedSongRankings(cfg);
+    if (before.length) { songs = before; draw(); } else list.replaceChildren(h('p', { class: 'ui-dim' }, '순위를 불러오는 중…'));
+    state.textContent = '새 점수를 받는 중…';
+    try {
+      songs = await Scores.loadSongRankings(cfg, { force: true }); draw();
+      state.textContent = '';
+      YtLib.maybeAutoBackupScores();
+    }
+    catch { state.textContent = ''; if (before.length) return; list.replaceChildren(h('p', { class: 'ui-dim' }, '순위를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.')); }
   };
 
   box.replaceChildren(
@@ -94,6 +98,6 @@ export function renderSongRankings(box, { me = '' } = {}) {
     h('p', { class: 'ui-hint', style: 'margin:6px 0 0' },
       `난이도·건반 수·기기가 달라도 한 곡에서 함께 겨뤄요. 큰 숫자는 환산 점수(점수 × 가중치)예요. 목록: ${RANK_MODES[cfg.mode]}.`),
     h('details', { class: 'ui-hint ui-rk-wl' }, h('summary', null, '가중치 보기 (관리자가 정해요)'), h('p', { style: 'margin:4px 0 0' }, wLine())),
-    list);
+    state, list);
   load();
 }
