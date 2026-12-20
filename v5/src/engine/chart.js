@@ -434,14 +434,21 @@ export function roleLanes(keys) {
 /** 레인이 어느 손 쪽인지: 'L' 왼쪽, 'R' 오른쪽, 'C' 가운데(아무 손) */
 export function laneSide(lane, keys) { const c = (keys - 1) / 2; return lane < c ? 'L' : lane > c ? 'R' : 'C'; }
 
+/** 휴대폰을 양손에 들고 엄지 두 개로 같이 누를 수 있는 두 건반인지: 하나는 왼쪽, 하나는 오른쪽(가운데는 아무 엄지), 바로 붙은 건반은 제외 */
+export function thumbsOk(a, b, keys) {
+  const lo = Math.min(a, b); const hi = Math.max(a, b);
+  return hi - lo >= 2 && laneSide(lo, keys) !== 'R' && laneSide(hi, keys) !== 'L';
+}
+
 // 레인 고르기 도우미: 같은 레인 너무 빨리 연타 금지 + 동시에 누르는 개수 제한(롱노트 누르는 중 포함)
 class HandPlacer {
-  constructor(keys, minJackSec, maxSimul) { this.keys = keys; this.minJack = minJackSec; this.maxSimul = maxSimul; this.freeAt = new Array(keys).fill(-1e9); this.holds = []; this.now = []; this.nowT = -1; }
+  constructor(keys, minJackSec, maxSimul, thumbs = false) { this.thumbs = thumbs; this.keys = keys; this.minJack = minJackSec; this.maxSimul = maxSimul; this.freeAt = new Array(keys).fill(-1e9); this.holds = []; this.now = []; this.nowT = -1; }
   _at(t) { if (Math.abs(t - this.nowT) > 1e-6) { this.nowT = t; this.now = []; } return this.now; }
   ok(lane, t) {
     if (lane < 0 || lane >= this.keys || this.freeAt[lane] > t + 1e-6) return false;
     const act = [...this._at(t), ...this.holds.filter((h) => h.s < t - 1e-6 && h.e > t - 1e-3)];
     if (act.some((a) => a.lane === lane)) return false;
+    if (this.thumbs && act.some((a) => !thumbsOk(a.lane, lane, this.keys))) return false; // 롱노트를 누르는 중에 치는 것도 포함
     return act.length < this.maxSimul;
   }
   pick(t, want, avoid = []) {
@@ -582,7 +589,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
 
   // 3) 채보: 4마디 구간씩. 앞의 닮은 구간이 있으면 통째 복사, 아니면 마디별(닮은 마디 복사 또는 새로 만들기)
   const lanes = roleLanes(keys);
-  const placer = new HandPlacer(keys, Math.max(MINJACK[difficulty] * 0.75, unit * (cfg.halves ? 0.45 : 0.45)), cfg.chordMax);
+  const placer = new HandPlacer(keys, Math.max(MINJACK[difficulty] * 0.75, unit * (cfg.halves ? 0.45 : 0.45)), cfg.chordMax, label !== 'easy' && cfg.chordMax === 2);
   const vocalHist = []; let prevVocal = null; let lastDrumLane = -1; let sameDrumRun = 0;
   const notes = [];
   const vocalLane = (t, pitch) => {

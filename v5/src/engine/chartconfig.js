@@ -17,7 +17,7 @@ export const CHORD_LEVELS = [
 export const DIFF_FIELDS = [
   { k: 'perBar', label: '한 마디 정박 노트', hint: '4박 중 몇 박까지 노트를 둘지 (최대 4)', min: 1, max: 4, step: 1, fmt: (v) => v + '개' },
   { k: 'halves', label: '한 마디 반박 노트', hint: '박과 박 사이(8분음표) 노트 수. 0이면 정박만', min: 0, max: 4, step: 1, fmt: (v) => v + '개' },
-  { k: 'chordMax', label: '동시에 누르는 건반', hint: '한 번에 같이 누르는 최대 개수', min: 1, max: 3, step: 1, fmt: (v) => v + '개' },
+  { k: 'chordMax', label: '동시에 누르는 건반', hint: '한 번에 같이 누르는 최대 개수. 2개면 휴대폰을 들고 양손 엄지로 칠 수 있는 모양만 나와요', min: 1, max: 3, step: 1, fmt: (v) => v + '개' },
   { k: 'chordLv', label: '동시치기 양', hint: '같이 누르는 자리가 얼마나 자주 나올지', min: 0, max: 4, step: 1, fmt: (v) => CHORD_LEVELS[v].name },
   { k: 'hat', label: '작은 소리(하이햇)도 노트', hint: '켜면 찰찰거리는 소리에도 노트가 생겨 촘촘해져요', bool: true },
   { k: 'longP', label: '롱노트 비율', hint: '길게 부르는 음을 롱노트로 만들 확률', min: 0, max: 80, step: 10, fmt: (v) => v + '%' },
