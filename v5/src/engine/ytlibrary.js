@@ -90,12 +90,16 @@ async function fetchJsonSafe(url, opts = {}, timeoutMs = 2500) {
 
 // 첫 박이 0 보다 조금 앞이라 0 으로 잘려 저장된 곡(2026-12-20 원본 소리로 다시 잰 값). t0 = 저장된 소리 세기의 시간 보정
 const FIRST_BEAT_FIX = { '-e7Cv-G4UmQ': { firstBeat: 0.37 }, Kjw8Mggqyoc: { firstBeat: 0.349, t0: -0.045 } };
+// 빠르기를 3분의 2로 잘못 잡아 저장된 곡(예전 버전으로 만든 것). 저장된 값이 이것과 똑같을 때만 바꾸므로, 새 버전에서 직접 고른 값은 건드리지 않음
+const BPM_FIX = { '1cKc1rkZwf8': { was: { bpm: 85.3, firstBeat: 0.776 }, bpm: 128, firstBeat: 0.771 } };
 function fixFirstBeat(raw, bpm) {
+  const bf = Object.hasOwn(BPM_FIX, raw.videoId) ? BPM_FIX[raw.videoId] : null;
+  if (bf && bpm === bf.was.bpm && Number(raw.firstBeat) === bf.was.firstBeat) { bpm = bf.bpm; raw = { ...raw, firstBeat: bf.firstBeat }; }
   let firstBeat = Number(raw.firstBeat) || 0; let packedEnv = raw.packedEnv || (raw.env ? packEnv(raw.env) : null);
   const fix = firstBeat === 0 && Object.hasOwn(FIRST_BEAT_FIX, raw.videoId) ? FIRST_BEAT_FIX[raw.videoId] : null;
   if (fix) { firstBeat = fix.firstBeat; if (fix.t0 && packedEnv && typeof packedEnv === 'object') packedEnv = { ...packedEnv, t0: (+packedEnv.t0 || 0) + fix.t0 }; }
   while (firstBeat < 0) firstBeat += 60 / bpm; // 음수를 0 으로 자르면 노트 전체가 밀림
-  return { firstBeat: Math.round(firstBeat * 1000) / 1000, packedEnv };
+  return { bpm: Math.round(bpm * 100) / 100, firstBeat: Math.round(firstBeat * 1000) / 1000, packedEnv };
 }
 
 function normalizeEntry(raw) {
