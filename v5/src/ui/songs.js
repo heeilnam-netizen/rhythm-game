@@ -4,7 +4,8 @@ import { go, modal } from '../core/router.js';
 import * as Songs from '../engine/songs.js';
 import * as YtLib from '../engine/ytlibrary.js';
 import * as Scores from '../online/scores.js';
-import { diffConfig, diffSig } from '../engine/chartconfig.js';
+import { rankConfig } from '../engine/chartconfig.js';
+import { bonusText, fmtW } from './ranking.js';
 import { profile, getSettings, saveSettings, pref, setPref, seg, stepper, DIFFS, fmtClock, fmtNum, findRecord, isTouch, page } from './common.js';
 import { icon } from './icons.js';
 
@@ -24,12 +25,20 @@ function touchDefaultOnce() {
 export function playOptions({ withDiff = true, onChange } = {}) {
   const s = getSettings();
   let difficulty = pref('difficulty', 'normal');
-  const fire = () => onChange?.({ difficulty, keys: getSettings().keys, speed: getSettings().speed });
+  const w = rankConfig().w; const dev = Scores.deviceKind();
+  // 순위에 쓰이는 내 점수 배율: 지금 고른 난이도·건반·기기
+  const factor = h('p', { class: 'ui-hint ui-opt-factor' });
+  const setFactor = () => {
+    const k = getSettings().keys; const f = Scores.scoreFactor({ diff: difficulty, keys: k, dev }, w);
+    factor.replaceChildren('순위 점수 = 내 점수 ', h('b', null, '× ' + (Math.round(f * 100) / 100)), ` (${DIFFS.find((d) => d.id === difficulty)?.label} ${fmtW(w[difficulty])} · ${k}건반 ${fmtW(w['k' + k])} · ${Scores.DEVICE_LABEL[dev]} ${fmtW(w[dev])})`);
+  };
+  const fire = () => { setFactor(); onChange?.({ difficulty, keys: getSettings().keys, speed: getSettings().speed }); };
   const row = (ico, label, ctrl, cls = '') => h('div', { class: 'ui-opt ' + cls }, h('span', { class: 'ui-opt-label' }, icon(ico), label), ctrl);
   const wrap = h('div', { class: 'card ui-opts' },
-    withDiff ? row('fire', '난이도', seg({ label: '난이도', value: difficulty, options: DIFFS.map((d) => ({ value: d.id, label: d.label })), onChange: (v) => { difficulty = v; setPref('difficulty', v); fire(); } }), 'ui-opt-diff') : null,
+    withDiff ? row('fire', '난이도', seg({ label: '난이도', value: difficulty, options: DIFFS.map((d) => ({ value: d.id, label: d.label, sub: bonusText(w[d.id]) })), onChange: (v) => { difficulty = v; setPref('difficulty', v); fire(); } }), 'ui-opt-diff') : null,
     row('keys', '건반', seg({ label: '건반 수', value: s.keys, options: [{ value: 5, label: '5개', sub: '쉬워요' }, { value: 7, label: '7개', sub: '도전' }], onChange: (v) => { setPref('keysChosen', true); saveSettings({ keys: v }); fire(); } }), 'ui-opt-keys'),
-    row('speed', '노트 속도', stepper({ label: '노트 속도', value: s.speed, min: 1, max: 4, step: 0.5, format: (v) => v.toFixed(1) + '배', onChange: (v) => { saveSettings({ speed: v }); fire(); } }), 'ui-opt-speed'));
+    row('speed', '노트 속도', stepper({ label: '노트 속도', value: s.speed, min: 1, max: 4, step: 0.5, format: (v) => v.toFixed(1) + '배', onChange: (v) => { saveSettings({ speed: v }); fire(); } }), 'ui-opt-speed'), withDiff ? factor : null);
+  setFactor();
   wrap.getDifficulty = () => difficulty;
   return wrap;
 }
@@ -57,18 +66,12 @@ export const songsScreen = {
     const syncOpts = () => { const n = playOptions({ onChange: () => renderList() }); opts.replaceWith(n); opts = n; renderList(); };
     let ytSongs = [];
     YtLib.loadYtLibrary().then((rows) => { ytSongs = rows || []; renderList(); }).catch(() => {});
-    let tops = new Map();
-    let bestAny = new Map(); // 곡마다 설정과 상관없이 가장 높은 점수
-    Scores.loadTops().then((t) => { tops = t.tops; for (const e of t.all) { const k = Scores.parseBoard(e.board)?.song; if (k && !(bestAny.get(k)?.score >= e.score)) bestAny.set(k, e); } if (list.isConnected) renderList(); }).catch(() => {});
-    // 이 곡의 지금 난이도·건반 수 점수판 1위
+    let bestAny = new Map(); // 곡마다 환산 점수 1위(난이도·건반·기기 배율을 곱해 비교)
+    const rankW = rankConfig().w;
+    Scores.loadTops().then((t) => { for (const e of t.all) { const k = Scores.parseBoard(e.board)?.song; const ws = Scores.weightedScore(e, rankW); if (k && !(bestAny.get(k)?.wscore >= ws)) bestAny.set(k, { ...e, wscore: ws }); } if (list.isConnected) renderList(); }).catch(() => {});
     const topLine = (songKey) => {
-      const diff = opts.getDifficulty(); const k = getSettings().keys;
-      const b = Scores.boardKey({ songKey: `${songKey}:${diff}:${k}k`, chartSig: diff !== 'easy' ? diffSig(diffConfig()[diff]) : '' });
-      const e = b && tops.get(b);
-      if (e) return h('span', { class: 'ui-song-top' }, '🏆 ', e.name, ' ', fmtNum(e.score));
-      // 지금 설정엔 기록이 없지만 다른 설정엔 있음: 어떤 설정인지 같이 보여 줌
       const o = bestAny.get(songKey); if (!o) return null; const pb = Scores.parseBoard(o.board);
-      return h('span', { class: 'ui-song-top is-other' }, '🏆 ', o.name, ' ', fmtNum(o.score), ` (${DIFFS.find((d) => d.id === pb.diff)?.label || pb.diff}·${pb.keys}건반)`);
+      return h('span', { class: 'ui-song-top' }, '🏆 ', o.name, ' ', fmtNum(o.wscore), ` (${DIFFS.find((d) => d.id === pb.diff)?.label || pb.diff}·${pb.keys}건반)`);
     };
 
     function renderList() {

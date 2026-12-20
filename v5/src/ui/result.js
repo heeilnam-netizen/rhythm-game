@@ -7,11 +7,13 @@ import { icon } from './icons.js';
 import * as Scores from '../online/scores.js';
 import { getYtAdjust, setYtAdjust, suggestAdjust } from '../engine/ytadjust.js';
 import * as YtLib from '../engine/ytlibrary.js';
+import { rankConfig } from '../engine/chartconfig.js';
+import { optionChips, bonusText } from './ranking.js';
 
-// 점수판: 이 곡(난이도·건반 수 같은 것끼리) 순위
+// 점수판: 이 곡의 통합 순위(난이도·건반·기기 배율을 곱한 환산 점수로 겨룸)
 function scoreBoard(box, r, p) {
-  const board = Scores.boardKey(r);
-  if (!board) { box.remove(); return; }
+  const board = Scores.boardKey(r); const songId = Scores.parseBoard(board)?.song; const rank = rankConfig();
+  if (!songId) { box.remove(); return; }
   box.replaceChildren(h('h2', { class: 'ui-set-h' }, icon('trophy'), ' 점수판'), h('p', { class: 'ui-dim' }, r.cleared ? '내 점수를 올리고 순위를 불러오는 중…' : '순위를 불러오는 중…'));
   const me = Scores.myEntryId(p);
   const draw = (rows) => {
@@ -19,25 +21,25 @@ function scoreBoard(box, r, p) {
     const top = rows.slice(0, 10);
     const line = (e, i) => h('li', { class: 'ui-lb-row' + (e.id === me ? ' is-me' : '') },
       h('span', { class: 'ui-lb-pos' }, String(i + 1)),
-      h('span', { class: 'ui-lb-name' }, e.name + (e.id === me ? ' (나)' : '')),
+      h('span', { class: 'ui-lb-who' }, h('span', { class: 'ui-lb-name' }, e.name + (e.id === me ? ' (나)' : '')), optionChips(e, rank.w), h('small', { class: 'ui-rk-raw' }, `원점수 ${fmtNum(e.score)}`)),
       h('span', { class: 'ui-rank ui-rank-' + e.rank }, e.rank),
-      h('b', { class: 'ui-lb-score' }, fmtNum(e.score)),
+      h('b', { class: 'ui-lb-score' }, fmtNum(e.wscore)),
       YtLib.isAdmin() ? h('button', { type: 'button', class: 'btn btn-sm btn-ghost', title: '이 기록 숨기기(관리자)', onclick: async (ev) => {
         ev.currentTarget.disabled = true;
         try { await YtLib.pushScoresBackup({ hide: [e.board + '|' + e.id], message: '점수 기록 숨김' }); toast('이 기록을 숨겼어요.'); rows.splice(rows.indexOf(e), 1); draw(rows); }
         catch (err) { toast(err?.message || '숨기지 못했어요.', { kind: 'warn' }); }
       } }, '✕') : null);
-    const summary = myIdx >= 0 ? `이 곡 순위: ${myIdx + 1}위 / ${rows.length}명` : rows.length ? `${rows.length}명이 기록했어요.` : '아직 기록이 없어요. 클리어하면 첫 기록이 돼요!';
+    const summary = myIdx >= 0 ? `이 곡 순위: ${myIdx + 1}위 / ${rows.length}${rank.mode === 'all' ? '개 기록' : '명'}` : rows.length ? `기록이 ${rows.length}개 있어요.` : '아직 기록이 없어요. 클리어하면 첫 기록이 돼요!';
     box.replaceChildren(
       h('h2', { class: 'ui-set-h' }, icon('trophy'), ' 점수판'),
       h('p', { class: 'ui-lb-sum' }, summary),
       h('ol', { class: 'ui-lb' }, top.map(line), myIdx >= 10 ? [h('li', { class: 'ui-lb-gap' }, '…'), line(rows[myIdx], myIdx)] : null),
-      h('p', { class: 'ui-hint' }, `같은 곡·난이도·건반 수(${r.keys}개)끼리 겨뤄요. 클리어한 점수만 올라가요. `,
-        h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => go('records', { tab: 'rank' }) }, '모든 설정 합친 곡별 순위 보기')));
+      h('p', { class: 'ui-hint' }, '오른쪽 큰 숫자는 난이도·건반·기기 배율을 곱한 순위 점수예요. 사람마다 가장 좋은 기록으로 겨뤄요. ',
+        h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => go('records', { tab: 'rank' }) }, '다른 곡 순위 보기')));
   };
   (async () => {
     try { if (r.cleared) await Scores.submitScore(r, p); } catch (e) { console.warn('[score] submit', e); }
-    try { draw(await Scores.loadBoard(board)); } catch (e) { box.replaceChildren(h('p', { class: 'ui-dim' }, '점수판을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.')); }
+    try { draw(await Scores.loadSongRows(songId, rank)); } catch (e) { box.replaceChildren(h('p', { class: 'ui-dim' }, '점수판을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.')); }
     YtLib.maybeAutoBackupScores();
   })();
 }
@@ -90,6 +92,7 @@ export const resultScreen = {
     const [title, sub] = headline(r);
     const rank = r.rank || 'F';
     const counts = r.counts || {};
+    const factor = Scores.parseBoard(Scores.boardKey(r)) ? Math.round(Scores.scoreFactor({ diff: r.difficulty || difficulty, keys: r.keys, dev: Scores.deviceKind() }, rankConfig().w) * 1000) / 1000 : null;
     const avBox = h('div', { class: 'ui-res-av' });
     const rewardBox = h('div', { class: 'ui-res-reward' });
     const lbBox = h('section', { class: 'card ui-res-lb' });
@@ -108,7 +111,7 @@ export const resultScreen = {
               h('h1', { class: 'ui-res-title' }, title),
               h('p', { class: 'ui-dim' }, sub))),
           h('div', { class: 'ui-res-nums' },
-            h('div', null, h('small', null, r.cleared ? '점수' : '점수 (클리어해야 인정)'), h('b', null, r.cleared ? fmtNum(r.score) : '—')),
+            h('div', null, h('small', null, r.cleared ? '점수' : '점수 (클리어해야 인정)'), h('b', null, r.cleared ? fmtNum(r.score) : '—'), r.cleared && factor ? h('small', { class: 'ui-res-w' }, `순위 점수 ${fmtNum(Math.round(r.score * factor))} (${bonusText(factor)})`) : null),
             h('div', null, h('small', null, '정확도'), h('b', null, (Math.round((r.accuracy ?? 0) * 10) / 10) + '%')),
             h('div', null, h('small', null, '최대 콤보'), h('b', null, fmtNum(r.maxCombo)))),
           h('div', { class: 'ui-res-judges' }, JUDGES.map(([k, label]) =>

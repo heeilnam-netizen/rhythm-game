@@ -510,3 +510,12 @@ body.shell-off #shellHeader,body.shell-off #shellTabs{display:none}
 .ui-cmp-bar{flex:1 1 140px;min-width:0}
 .ui-cmp-time{font-variant-numeric:tabular-nums;color:var(--text-mute)}
 .ui-cmp-opts{display:flex;flex-wrap:wrap;gap:10px;padding-bottom:12px}
+/* 점수 배율(난이도 감점·보너스) */
+.ui-opt-factor{flex:none;width:100%;margin:0}
+.ui-opt-factor b{color:#ffd166}
+.ui-opt-diff .ui-seg{flex-wrap:nowrap}
+.ui-opt-diff .ui-seg-btn{min-width:0;padding-left:6px;padding-right:6px}
+.ui-opt-diff .ui-seg-sub{white-space:nowrap}
+.ui-lb-who{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ui-res-nums .ui-res-w{color:#ffd166;text-align:center}
+@media (max-height:520px){.ui-opt-diff .ui-seg-sub{display:block}}

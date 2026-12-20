@@ -34,6 +34,13 @@ const rank = { w: { easy: 1, normal: 1, hard: 1, k5: 1, k7: 1, pc: 1, tablet: 1,
 await S.submitScore(R(700000, { songKey: 'youtube:Kjw8Mggqyoc:easy:5k' }), { id: 'p_mom', name: '엄마' });
 const rk = await S.loadSongRankings(rank, { force: true });
 ok('다른 설정 점수도 포함', rk[0].rows.find((e) => e.name === '엄마')?.others[0]?.score === 700000);
+{ // 쉬움 90만보다 보통 80만이 위
+  const w = { easy: 0.8, normal: 1, hard: 1.25, k5: 1, k7: 1.1, pc: 1, tablet: 0.95, phone: 0.9, unknown: 1 };
+  const ws = (diff, score, dev = 'pc') => S.weightedScore({ board: `youtube:Kjw8Mggqyoc:${diff}:5k:v3`, score, dev }, w);
+  ok('쉬움 90만 < 보통 80만', ws('easy', 900000) === 720000 && ws('normal', 800000) === 800000);
+  ok('배율 계산', Math.abs(S.scoreFactor({ diff: 'hard', keys: 7, dev: 'phone' }, w) - 1.2375) < 1e-9 && S.scoreFactor({ diff: 'normal', keys: 5 }, w) === 1);
+  ok('곡 하나의 순위', (await S.loadSongRows('youtube:Kjw8Mggqyoc', { w, mode: 'best' })).length === 3 && (await S.loadSongRows('youtube:AAAAAAAAAAA', { w, mode: 'best' })).length === 0);
+}
 // 인터넷이 안 될 때: 전에 본 점수가 사라지지 않음 + 새 점수는 나중에 다시 올라감
 const good = location.search; location.search = '?relay=ws://127.0.0.1:1'; S.clearBackupCache();
 ok('못 받아도 전에 본 점수 유지', (await S.loadTops({ force: true })).all.length === 4);

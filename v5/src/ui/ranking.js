@@ -8,8 +8,11 @@ import * as YtLib from '../engine/ytlibrary.js';
 import { rankConfig, RANK_WEIGHTS, RANK_MODES } from '../engine/chartconfig.js';
 
 const DIFF = { easy: '쉬움', normal: '보통', hard: '어려움' };
-const fmtW = (v) => '×' + (+v).toFixed(2).replace(/0$/, '').replace(/\.0$/, '');
+export const fmtW = (v) => '×' + (+v).toFixed(2).replace(/0$/, '').replace(/\.0$/, '');
 const fmtDate = (t) => { try { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}`; } catch { return ''; } };
+
+/** 배율을 감점·보너스로: 0.8 → '점수 −20%', 1 → '점수 그대로', 1.25 → '점수 +25%' */
+export const bonusText = (v) => { const p = Math.round((v - 1) * 100); return p ? `점수 ${p > 0 ? '+' : '−'}${Math.abs(p)}%` : '점수 그대로'; };
 
 /** 기록 한 줄의 설정 표시: 보통 · 7건반 · PC · 2.0배 */
 export function optionChips(e, w) {

@@ -99,14 +99,17 @@ export function parseBoard(board) {
   const m = /^(original:[^:]+|youtube:[A-Za-z0-9_-]{11}):(easy|normal|hard):(5|7)k/.exec(board || '');
   return m ? { song: m[1], diff: m[2], keys: +m[3] } : null;
 }
-/** 환산 점수 = 점수 × 난이도 × 건반 수 × 기기 가중치 */
+/** 점수 배율 = 난이도 × 건반 수 × 기기 가중치 */
+export function scoreFactor({ diff, keys, dev }, w) { return (w[diff] ?? 1) * (w['k' + keys] ?? 1) * (w[dev || 'unknown'] ?? 1); }
+/** 환산 점수 = 점수 × 배율 */
 export function weightedScore(e, w) {
   const b = parseBoard(e.board); if (!b) return e.score;
-  const f = (w[b.diff] ?? 1) * (w['k' + b.keys] ?? 1) * (w[e.dev || 'unknown'] ?? 1);
-  return Math.round(e.score * f);
+  return Math.round(e.score * scoreFactor({ ...b, dev: e.dev }, w));
 }
 /** 모든 곡의 통합 순위. rank = { w, mode }. 돌려줌: [{ song, title, lastAt, rows:[{ ...entry, diff, keys, wscore, others? }] }] */
 export async function loadSongRankings(rank, opts) { return rankSongs((await loadTops(opts)).all, rank); }
+/** 곡 하나의 통합 순위(환산 점수 높은 순) */
+export async function loadSongRows(song, rank) { return (await loadSongRankings(rank)).find((s) => s.song === song)?.rows || []; }
 /** 이 기기에 남아 있는 점수로 바로 만든 순위(인터넷을 기다리지 않음) */
 export function cachedSongRankings(rank) { return rankSongs(localScores().all, rank); }
 function rankSongs(all, rank) {
