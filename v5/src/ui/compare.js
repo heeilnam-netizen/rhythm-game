@@ -1,10 +1,11 @@
-// [소유: UI 팀] 분석 방식 A·B·C 비교: 같은 노래로 세 악보를 나란히 내려보내며, 고른 악보의 건반 소리를 들어 보고 하나를 고름(PC 실행기 전용)
+// [소유: UI 팀] 분석 방식 A·B·C 비교: 같은 노래로 세 악보를 나란히 내려보내며, 고른 악보의 건반 소리를 들어 보고 하나를 고름(PC 실행기 + 관리자 전용)
 import { h } from '../core/dom.js';
-import { modal } from '../core/router.js';
+import { modal, confirmDialog } from '../core/router.js';
 import { getAudioContext, unlockAudio, SoundBus } from '../engine/audio.js';
 import { analyzeYouTubeServer, analyzeYouTubePython, unpackEnv, packEnv } from '../engine/analyze.js';
 import { buildCustomChart, hashStr } from '../engine/chart.js';
 import { dueNotes, keySound } from '../engine/keysound.js';
+import { getGhAuth, isAdmin } from '../engine/ytlibrary.js';
 import { chartStyle, diffConfig } from '../engine/chartconfig.js';
 import { getSettings, seg, fmtClock } from './common.js';
 import { icon } from './icons.js';
@@ -75,6 +76,12 @@ export function openCompare({ videoId, title, onPick }) {
   bar.addEventListener('input', () => seek(+bar.value));
   const clock = h('span', { class: 'ui-cmp-time' });
 
+  async function choose(c) { // 바꾸면 모두에게 퍼질 수 있어서 한 번 더 물음
+    pause(); drawBtn();
+    const all = isAdmin() && getGhAuth().autoUpload !== false;
+    const ok = await confirmDialog(all ? `'${title}'의 악보를 ${c.id}로 바꿀까요? 가족 모두의 악보가 바뀌어요.` : `'${title}'의 악보를 ${c.id}로 바꿀까요? 자동 업로드가 꺼져 있어서 이 PC에서만 바뀌어요.`, { title: `${c.id} 악보로 바꾸기`, ok: all ? '모두 바꾸기' : '바꾸기' });
+    if (ok && !closed) { dlg.close(); onPick(c.r, c.id); }
+  }
   function select(c) { sel = c; for (const x of cols) { x.el.classList.toggle('on', x === c); x.head.setAttribute('aria-pressed', String(x === c)); } }
   function build() {
     for (const c of cols) { c.notes = compareNotes(c.r, { videoId, difficulty: diff, keys }); c.info.textContent = `빠르기 ${Math.round(c.r.bpm)} · 노트 ${c.notes.length}개`; }
@@ -124,7 +131,7 @@ export function openCompare({ videoId, title, onPick }) {
       c.head = h('button', { type: 'button', class: 'ui-cmp-head', onclick: () => select(c) }, h('b', null, c.id), h('span', null, c.name));
       c.canvas.addEventListener('click', () => select(c));
       c.el = h('div', { class: 'ui-cmp-col' }, c.head, c.canvas, c.info,
-        h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { dlg.close(); onPick(c.r, c.id); } }, '이걸로 쓰기'));
+        h('button', { type: 'button', class: 'btn btn-sm', onclick: () => choose(c) }, '이걸로 쓰기'));
     }
     build(); select(cols[cols.length - 1]); drawBtn();
     body.replaceChildren(

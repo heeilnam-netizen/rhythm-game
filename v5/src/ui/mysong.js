@@ -190,7 +190,7 @@ export const mysongScreen = {
 
       const savedWrap = h('section', { class: 'card ui-wiz-card ui-yt-saved', hidden: true });
       async function renderSavedList() {
-        const [list, canCompare] = await Promise.all([YtLib.loadYtLibrary(), hasLauncher()]);
+        const [list, canCompare] = await Promise.all([YtLib.loadYtLibrary(), YtLib.isAdmin() ? hasLauncher() : false]);
         const hiddenN = YtLib.hiddenSongIds().length;
         const restoreBtn = hiddenN ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { YtLib.restoreHiddenSongs(); toast('숨긴 곡을 다시 보이게 했어요.'); renderSavedList(); } }, `숨긴 곡 ${hiddenN}개 다시 보이기`) : null;
         if (!list.length && !hiddenN) { savedWrap.hidden = true; savedWrap.replaceChildren(); return; }
@@ -428,7 +428,7 @@ export const mysongScreen = {
           h('p', { class: 'ui-method-msg' }, hasBridge ? (mode === 'ai' ? 'AI(방법 C)로 목소리와 드럼을 나누고 박자를 찾아 가장 정확하게 분석해요.' : mode === 'python' ? 'Python HPSS(방법 B)로 보컬·멜로디를 분리해 정밀 분석해요.' : '브라우저 내장 분석(방법 A)으로 멜로디와 박자를 바로 분석해요.') : '노래를 2배속으로 한 번 들으면서 빠르기와 멜로디를 찾아요.'),
           h('p', { class: 'ui-hint' }, hasBridge ? (mode === 'ai' ? '보통 15~30초 걸려요. (설정에서 A/B/C 방식을 바꿀 수 있어요)' : mode === 'python' ? '보통 10초, 진짜 분리(Demucs)를 설치했으면 1~3분 걸려요. (설정에서 A/B/C 방식을 바꿀 수 있어요)' : '보통 3~5초 정도 걸려요. (설정에서 A/B/C 방식을 바꿀 수 있어요)') : '누르면 공유 창이 떠요. "이 탭"을 고르고 "탭 오디오 공유"를 켠 뒤 공유를 눌러 주세요.'),
           h('button', { type: 'button', class: 'btn btn-primary', id: 'wizScan', onclick: () => run() }, icon('music'), '자동 분석 시작'),
-          hasBridge ? h('button', { type: 'button', class: 'btn btn-sm', id: 'wizCompare', onclick: () => { try { ytPlayerRef?.pauseVideo?.(); } catch {} openCompare({ videoId: W.videoId, title: W.title || '유튜브 노래', onPick: (r) => {
+          hasBridge && YtLib.isAdmin() ? h('button', { type: 'button', class: 'btn btn-sm', id: 'wizCompare', onclick: () => { try { ytPlayerRef?.pauseVideo?.(); } catch {} openCompare({ videoId: W.videoId, title: W.title || '유튜브 노래', onPick: (r) => {
             r.choices = null; // 귀로 듣고 골랐으니 빠르기를 다시 묻지 않음
             W.analysis = r; W.analyzed = true; if (r.lengthSec > 0 && !W.lengthSec) W.lengthSec = r.lengthSec;
             Analyze.cacheYouTubeAnalysis?.(W.videoId, r); useAnalysis(r); saveAnalysis(r); done();
