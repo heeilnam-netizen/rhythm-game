@@ -28,9 +28,11 @@
     pip install demucs
   처음 분석할 때 분리 모델을 한 번 내려받고, 곡마다 1~3분 걸려요.
   설치하지 않으면 예전 방식(빠름)으로 자동으로 분석해요.
+- C(AI 정밀): 목소리·드럼을 나누는 AI 와 박자 AI 로 분석해요. 가장 정확하고, 그래픽카드가 있으면 곡마다 15초쯤 걸려요.
+  ai 폴더(약 5GB)가 설치된 PC 에서만 돼요. 없으면 자동으로 B 로 분석해요.
 - 한 번 분석한 곡은 저장돼서, 다음부터 "저장된 분석 쓰기"를 누르면 언제나 같은 건반이 나와요.
 
 보안
 - 이 실행기는 이 컴퓨터와 게임 주소(heeilnam-netizen.github.io)에서 오는 요청만 받아요.
 
-폴더에 있어야 하는 파일: 게임실행.bat, launcher.ps1, index.html, analyze_audio.py
+폴더에 있어야 하는 파일: 게임실행.bat, launcher.ps1, index.html, analyze_audio.py, analyze_ai.py

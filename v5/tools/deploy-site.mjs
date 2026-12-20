@@ -64,6 +64,7 @@ console.log(run('python', ['-I', path.join(P, 'tools', 'update-pc-zip.py'), zip,
   `건반리듬게임/게임실행.bat=${L('게임실행.bat')}`,
   `건반리듬게임/읽어주세요.txt=${L('읽어주세요.txt')}`,
   `건반리듬게임/analyze_audio.py=${L('analyze_audio.py')}`,
+  `건반리듬게임/analyze_ai.py=${L('analyze_ai.py')}`,
 ]).trim());
 copy(zip, path.join(P, 'deploy', 'rhythm-game-pc.zip'));
 

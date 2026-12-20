@@ -417,8 +417,8 @@ export const mysongScreen = {
         let ctl = null;
         const mode = getSettings()?.analysisMode || 'browser';
         const intro = () => box.replaceChildren(
-          h('p', { class: 'ui-method-msg' }, hasBridge ? (mode === 'python' ? 'Python HPSS(방법 B)로 보컬·멜로디를 분리해 정밀 분석해요.' : '브라우저 내장 분석(방법 A)으로 멜로디와 박자를 바로 분석해요.') : '노래를 2배속으로 한 번 들으면서 빠르기와 멜로디를 찾아요.'),
-          h('p', { class: 'ui-hint' }, hasBridge ? (mode === 'python' ? '보통 10초, 진짜 분리(Demucs)를 설치했으면 1~3분 걸려요. (설정에서 A/B 방식을 바꿀 수 있어요)' : '보통 3~5초 정도 걸려요. (설정에서 A/B 방식을 바꿀 수 있어요)') : '누르면 공유 창이 떠요. "이 탭"을 고르고 "탭 오디오 공유"를 켠 뒤 공유를 눌러 주세요.'),
+          h('p', { class: 'ui-method-msg' }, hasBridge ? (mode === 'ai' ? 'AI(방법 C)로 목소리와 드럼을 나누고 박자를 찾아 가장 정확하게 분석해요.' : mode === 'python' ? 'Python HPSS(방법 B)로 보컬·멜로디를 분리해 정밀 분석해요.' : '브라우저 내장 분석(방법 A)으로 멜로디와 박자를 바로 분석해요.') : '노래를 2배속으로 한 번 들으면서 빠르기와 멜로디를 찾아요.'),
+          h('p', { class: 'ui-hint' }, hasBridge ? (mode === 'ai' ? '보통 15~30초 걸려요. (설정에서 A/B/C 방식을 바꿀 수 있어요)' : mode === 'python' ? '보통 10초, 진짜 분리(Demucs)를 설치했으면 1~3분 걸려요. (설정에서 A/B/C 방식을 바꿀 수 있어요)' : '보통 3~5초 정도 걸려요. (설정에서 A/B/C 방식을 바꿀 수 있어요)') : '누르면 공유 창이 떠요. "이 탭"을 고르고 "탭 오디오 공유"를 켠 뒤 공유를 눌러 주세요.'),
           h('button', { type: 'button', class: 'btn btn-primary', id: 'wizScan', onclick: () => run() }, icon('music'), '자동 분석 시작'),
           savedSlot);
         // 이미 분석해 둔 곡이면 저장된 분석을 그대로 써서 매번 같은 건반이 나오게 함
@@ -447,10 +447,10 @@ export const mysongScreen = {
           bar.firstChild.style.width = '8%';
           try {
             let r = null;
-            if (!shareOnly && hasBridge && mode === 'python' && typeof Analyze.analyzeYouTubePython === 'function') {
+            if (!shareOnly && hasBridge && mode !== 'browser') {
               try {
-                r = await Analyze.analyzeYouTubePython(W.videoId, { signal: ctl.signal, onStage: (st) => {
-                  if (st === 'downloading') { msg.textContent = 'Python HPSS로 멜로디 분리·분석 중… (약 10초)'; bar.firstChild.style.width = '40%'; }
+                r = await Analyze.analyzeYouTubeByMode(W.videoId, mode, { signal: ctl.signal, onFallback: () => toast('이 PC에는 C(AI)가 없어서 B로 분석해요.', { kind: 'warn' }), onStage: (st) => {
+                  if (st === 'downloading') { msg.textContent = mode === 'ai' ? 'AI가 목소리와 드럼을 나누는 중… (15~30초)' : 'Python HPSS로 멜로디 분리·분석 중… (약 10초)'; bar.firstChild.style.width = '40%'; }
                   else if (st === 'analyzing') { msg.textContent = '멜로디 라인과 건반을 구성하는 중…'; bar.firstChild.style.width = '85%'; }
                 } });
               } catch (e) {

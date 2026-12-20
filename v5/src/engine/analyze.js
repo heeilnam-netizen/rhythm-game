@@ -192,7 +192,8 @@ export function analyzeSamples(mono, sr, { onProgress } = {}) {
 }
 
 /** 온셋 엔벨로프({data, rate, t0})만으로 BPM·첫 박 추정 */
-export function analyzeEnvelope(env, lengthSec, { onProgress } = {}) {
+/** aiBeats·aiDownbeats(초): 방법 C 의 박자 AI 결과. 곡 대부분에서 맞을 때만 빠르기·마디 시작을 정하는 데 씀 */
+export function analyzeEnvelope(env, lengthSec, { onProgress, aiBeats = null, aiDownbeats = null } = {}) {
   const { data, rate } = env;
   const n = data.length;
   if (n < rate * 4) return { bpm: 0, firstBeat: 0, confidence: 0, candidates: [], lengthSec, env };
@@ -245,6 +246,17 @@ export function analyzeEnvelope(env, lengthSec, { onProgress } = {}) {
     if (!alt) { const r = refine(es, rate, b, startF, endF, 0.02, 0.1); const sal = salience(es, (60 * rate) / r.bpm, r.phi, startF, endF); alt = { bpm: r.bpm, phi: r.phi, sal, score: sal.s * (0.4 + 0.6 * prior(r.bpm)) }; judged.push(alt); }
     swapped = best; best = alt;
   }
+  // 2-2) 박자 AI 가 짚은 박과 가장 잘 맞는 후보(뚜렷할 때만). 사람에게 물을 필요도 없어짐
+  let aiSure = false;
+  if (aiBeats?.length > 30) {
+    const fit = (c) => { // 격자와 AI 박이 서로 35ms 안에서 만나는 비율(F1)
+      const t = refine(es, rate, c.bpm, startF, endF, 0.004, 0.01, 1); const P = 60 / t.bpm; const f0 = env.t0 + t.phi / rate;
+      let hit = 0; for (const b of aiBeats) { const q = (b - f0) / P; if (Math.abs(q - Math.round(q)) * P < 0.035) hit++; }
+      return (2 * hit) / (aiBeats.length + (aiBeats[aiBeats.length - 1] - aiBeats[0]) / P + 1);
+    };
+    const top2 = judged.map((c) => ({ c, f: fit(c) })).sort((a, b) => b.f - a.f);
+    if (top2[0].f >= 0.8 && top2[0].f - (top2[1]?.f ?? 0) > 0.1) { best = top2[0].c; swapped = null; aiSure = true; }
+  }
   const bestRaw = best;
   // 3) 미세 조정 + 첫 박(소리가 시작된 곳 이후 첫 박, 약간의 여유)
   const tune = (c) => {
@@ -257,7 +269,13 @@ export function analyzeEnvelope(env, lengthSec, { onProgress } = {}) {
   };
   const tuned = tune(best);
   best = { ...best, bpm: tuned.bpm, phi: tuned.phi };
-  const firstBeat = tuned.firstBeat;
+  let firstBeat = tuned.firstBeat;
+  if (aiSure && aiDownbeats?.length > 8) { // 첫 박을 '마디의 첫 박'으로 맞춤(마디 단위로 노트를 고르므로 강박이 살아남)
+    const P = 60 / best.bpm; const votes = [0, 0, 0, 0];
+    for (const d of aiDownbeats) { const k = Math.round((d - firstBeat) / P); votes[((k % 4) + 4) % 4]++; }
+    const o = votes.indexOf(Math.max(...votes));
+    if (votes[o] > aiDownbeats.length * 0.6) firstBeat = Math.round(((firstBeat + o * P) % (4 * P)) * 1000) / 1000;
+  }
   // 4) 신뢰도
   const contrast = best.sal.on > 0 ? Math.max(0, best.sal.s) / best.sal.on : 0; // 0~1
   const second = judged.find((j) => !isMultiple(j.bpm, best.bpm));
@@ -280,7 +298,7 @@ export function analyzeEnvelope(env, lengthSec, { onProgress } = {}) {
   for (const j of judged) add(j, j.score / Math.max(1e-9, bestRaw.score));
   for (const m of [2, 0.5]) { const v = best.bpm * m; if (v >= MIN_BPM && v <= MAX_BPM) add({ bpm: v }, 0); }
   // 둘 중 어느 쪽인지 소리만으로 정하기 어려우면 두 개를 내어 사람이 고르게 함 (첫 번째가 추천)
-  const rival = swapped ? picked[1] : picked.slice(1).find((c) => c.rel >= CLOSE_CALL);
+  const rival = aiSure ? null : swapped ? picked[1] : picked.slice(1).find((c) => c.rel >= CLOSE_CALL);
   const choices = rival ? [picked[0], rival].map(({ bpm, firstBeat: fb }) => ({ bpm, firstBeat: fb })) : null;
   onProgress?.(1);
   return { bpm: round2(best.bpm), firstBeat, confidence, candidates: picked.map((c) => c.bpm), beats: picked, choices, lengthSec, env };
@@ -345,7 +363,7 @@ export function packEnv(env) {
   }
   let bin = '';
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return { v: 2, r: dstR, t0: env.t0 || 0, b: btoa(bin) };
+  return { v: 2, r: dstR, t0: env.t0 || 0, b: btoa(bin), ...(env.ai ? { ai: 1 } : {}) }; // ai: 방법 C(목소리·드럼을 나눈 소리)
 }
 /** 채보를 매번 똑같이: 저장·공유되는 압축본(40Hz)과 똑같은 데이터로 바꿔서 채보를 만든다 */
 export function canonicalEnv(env) {
@@ -362,7 +380,7 @@ export function unpackEnv(pk) {
       const o = { data: new Float32Array(n), melodyData: new Float32Array(n), kick: new Float32Array(n), snare: new Float32Array(n), hat: new Float32Array(n), pitch: new Float32Array(n), rate: pk.r, t0: +pk.t0 || 0 };
       ['data', 'melodyData', 'kick', 'snare', 'hat'].forEach((k, c) => { for (let i = 0; i < n; i++) o[k][i] = bin.charCodeAt(i * S + c) / 255; });
       for (let i = 0; i < n; i++) { const pEnc = bin.charCodeAt(i * S + 5) | (bin.charCodeAt(i * S + 6) << 8); o.pitch[i] = pEnc ? pEnc / 4000 : 0; }
-      o._canon = true;
+      o._canon = true; if (pk.ai) o.ai = true;
       return o;
     }
     const n = Math.floor(bin.length / 4);
@@ -440,20 +458,21 @@ function b64ToF32(b64) {
   return new Float32Array(bytes.buffer);
 }
 
-/** 방법 B: 로컬 Python HPSS(보컬·멜로디 분리) 정밀 분석 */
-export async function analyzeYouTubePython(videoId, { onStage, signal } = {}) {
+/** 방법 B: 로컬 Python HPSS(보컬·멜로디 분리) 정밀 분석. ai: true 면 방법 C(Demucs + Beat This!), 설치 안 된 PC 는 code 'no-ai' */
+export async function analyzeYouTubePython(videoId, { onStage, signal, ai = false } = {}) {
   if (!/^https?:$/.test(location.protocol)) {
     throw codeErr('no-local-yt', 'Python 정밀 분석은 PC 로컬 실행기에서만 쓸 수 있어요.');
   }
   onStage?.('downloading');
   let res;
   try {
-    res = await fetch(`${localApiBase()}/__yt_analyze?id=${encodeURIComponent(videoId)}`, { signal, headers: { 'X-KBRG': '1' } });
+    res = await fetch(`${localApiBase()}/__yt_analyze?id=${encodeURIComponent(videoId)}${ai ? '&mode=ai' : ''}`, { signal, headers: { 'X-KBRG': '1' } });
   } catch (e) {
     if (signal?.aborted) throw codeErr('aborted', '취소했어요.');
     throw codeErr('no-local-yt', '로컬 Python 분석기에 연결하지 못했어요.');
   }
   if (!res.ok) {
+    if (ai) throw codeErr('no-ai', 'AI 분석(C)을 쓸 수 없어요.');
     if (res.status === 404 || res.status === 501) throw codeErr('no-local-yt', 'Python 분석기를 사용할 수 없어요.');
     let msg = 'Python 분석에 실패했어요.';
     try { const j = await res.json(); if (j?.error) msg = j.error; } catch {}
@@ -462,7 +481,9 @@ export async function analyzeYouTubePython(videoId, { onStage, signal } = {}) {
   onStage?.('analyzing');
   const j = await res.json();
   if (signal?.aborted) throw codeErr('aborted', '취소했어요.');
+  if (ai && !Array.isArray(j.beats)) throw codeErr('no-ai', 'AI 분석(C)을 쓸 수 없어요.'); // 예전 실행기는 mode 를 몰라 B 결과를 줌
   const env = {
+    ...(ai ? { ai: true } : {}),
     rate: +j.rate || 200,
     t0: +j.t0 || 0,
     data: b64ToF32(j.dataB64),
@@ -472,10 +493,19 @@ export async function analyzeYouTubePython(videoId, { onStage, signal } = {}) {
     ...(j.snareB64 ? { snare: b64ToF32(j.snareB64) } : {}),
     ...(j.hatB64 ? { hat: b64ToF32(j.hatB64) } : {}),
   };
-  const a = analyzeEnvelope(env, +j.lengthSec || (env.data.length / env.rate));
-  const out = { bpm: a.bpm, firstBeat: a.firstBeat, confidence: a.confidence, candidates: a.candidates, beats: a.beats, choices: a.choices, lengthSec: +j.lengthSec || a.lengthSec, env, scanRate: 0, mode: 'python' };
+  const a = analyzeEnvelope(env, +j.lengthSec || (env.data.length / env.rate), ai ? { aiBeats: j.beats, aiDownbeats: j.downbeats } : {});
+  const out = { bpm: a.bpm, firstBeat: a.firstBeat, confidence: a.confidence, candidates: a.candidates, beats: a.beats, choices: a.choices, lengthSec: +j.lengthSec || a.lengthSec, env, scanRate: 0, mode: ai ? 'ai' : 'python' };
   onStage?.('done', out);
   return out;
+}
+
+/** 설정한 방식으로 분석. C 를 못 쓰면 B 로 대신하고 onFallback 으로 알림 */
+export async function analyzeYouTubeByMode(videoId, mode, { onStage, signal, onFallback } = {}) {
+  if (mode === 'ai') {
+    try { return await analyzeYouTubePython(videoId, { onStage, signal, ai: true }); }
+    catch (e) { if (e?.code !== 'no-ai') throw e; onFallback?.(); }
+  }
+  return analyzeYouTubePython(videoId, { onStage, signal });
 }
 
 /** 파일 분석: {bpm, firstBeat, confidence, candidates, lengthSec} (+env 는 캐시에만) */

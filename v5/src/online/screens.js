@@ -10,7 +10,7 @@ import { CHARACTERS } from '../char/catalog.js';
 import { ORIGINAL_SONGS } from '../engine/songs.js';
 import { startGame } from '../engine/game.js';
 import { parseYouTubeId, getVideoInfo } from '../engine/youtube.js';
-import { TapTempo, cachedYouTubeAnalysis, cacheYouTubeAnalysis, packEnv, unpackEnv, analyzeYouTubePython, analyzeYouTubeServer } from '../engine/analyze.js';
+import { TapTempo, cachedYouTubeAnalysis, cacheYouTubeAnalysis, packEnv, unpackEnv, analyzeYouTubeByMode, analyzeYouTubeServer } from '../engine/analyze.js';
 import { getSettings } from '../ui/common.js';
 import { beatPicker } from '../ui/beatpick.js';
 import { qrSvg } from './qr.js';
@@ -337,7 +337,8 @@ function mountLobby(el) {
       const stage = (st) => { autoMsg.textContent = st === 'downloading' ? '유튜브 음원을 받아 분석하는 중… (10초~3분)' : st === 'analyzing' ? '멜로디와 박자를 정리하는 중…' : autoMsg.textContent; };
       try {
         let r = null; let pickEl = null;
-        if ((getSettings()?.analysisMode || 'browser') === 'python') { try { r = await analyzeYouTubePython(id, { onStage: stage }); } catch (e) { if (e?.code !== 'no-local-yt') throw e; } }
+        const mode = getSettings()?.analysisMode || 'browser';
+        if (mode !== 'browser') { try { r = await analyzeYouTubeByMode(id, mode, { onStage: stage, onFallback: () => toast('이 PC에는 C(AI)가 없어서 B로 분석해요.', { kind: 'warn' }) }); } catch (e) { if (e?.code !== 'no-local-yt') throw e; } }
         if (!r) r = await analyzeYouTubeServer(id, { onStage: stage });
         if (r.choices?.length === 2) { // 빠르기 후보가 둘이면 고른 뒤에 저장
           autoMsg.textContent = '';

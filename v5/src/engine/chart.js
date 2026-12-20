@@ -424,6 +424,7 @@ const HARD_STYLE = {
 // 그 자리에서 실제로 소리가 시작되는지: 앞뒤 1초 평균보다 이만큼은 세야 노트를 둠(음높이만 바뀐 자리·옆 칸 소리·복사한 자리의 엉뚱한 노트 막기)
 // 원본 12곡으로 잰 값: 진짜 소리 95% 유지, 소리 없는 자리 73% 제거
 const SOUND_MIN = 1.15;
+const VOICE_MIN = 1.6; // 방법 C: 목소리 시작으로 보는 기준(앞뒤 1초 평균의 배수)
 const STREAM_THR = { kick: 0.36, snare: 0.36, hat: 0.5, vocal: 0.32 };
 export function roleLanes(keys) {
   const last = keys - 1;
@@ -477,6 +478,13 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
   const cum = new Float64Array(env.data.length + 1); for (let i = 0; i < env.data.length; i++) cum[i + 1] = cum[i] + env.data[i];
   const avg = (t1, t2) => { const a = Math.max(0, idx(t1)); const b = Math.min(env.data.length, idx(t2)); return b > a ? (cum[b] - cum[a]) / (b - a) : 0; };
   const sounds = (t) => peak(env.data, t, w) >= SOUND_MIN * avg(t - 1, t + 1) && avg(t - 1, t + 1) > 0;
+  // 방법 C(env.ai): melodyData 가 '목소리(없으면 멜로디 악기)만의 시작 세기'라서 음높이 변화로 짐작하지 않고 그대로 믿음
+  const ai = !!env.ai;
+  const cumM = new Float64Array(ai ? mel.length + 1 : 1); if (ai) for (let i = 0; i < mel.length; i++) cumM[i + 1] = cumM[i] + mel[i];
+  const avgM = (t1, t2) => { const a = Math.max(0, idx(t1)); const b = Math.min(mel.length, idx(t2)); return b > a ? (cumM[b] - cumM[a]) / (b - a) : 0; };
+  const floorM = ai ? (cumM[mel.length] / Math.max(1, mel.length)) * 0.8 : 0;
+  const sings = (t) => ai && peak(mel, t, w) >= Math.max(floorM, VOICE_MIN * avgM(t - 1, t + 1));
+  if (ai && label === 'hard' && step >= 0.1) cfg.quarters = 2; // 반의반박(16분) 노트: 어려움에서만, 너무 빠른 곡은 제외
   const tempo = bpm * beatScale; // 1분당 '채보 박' 수
   const perBar = Math.max(1, Math.round(cfg.perBar * (tempo > 165 ? 0.75 : tempo < 90 ? 1.25 : 1) * (difficulty === 'expert' && tempo > 165 ? 4 / 3 : 1)));
 
@@ -488,7 +496,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
     const t = firstBeat + k * step;
     const pb = pitchMed(t - 0.09, t - 0.02); const pa = pitchMed(t + 0.02, t + 0.09);
     const change = pa > 0 ? (pb > 0 ? Math.min(1, Math.abs(pa - pb) / 0.07) : 1) : 0;
-    const x = { k, t, inM: inMusic(musicSpans, t), on: sounds(t), kick: peak(env.kick, t, w), snare: peak(env.snare, t, w), hat: env.hat ? peak(env.hat, t, w) : 0, melR: peak(mel, t, w), pitch: pa, change };
+    const x = { k, t, inM: inMusic(musicSpans, t), on: sounds(t) || sings(t), sing: sings(t), kick: peak(env.kick, t, w), snare: peak(env.snare, t, w), hat: env.hat ? peak(env.hat, t, w) : 0, melR: peak(mel, t, w), pitch: pa, change };
     sub.set(k, x); all.push(x);
   }
   if (!all.length) return finalizeChart({ bpm, firstBeat, keys, difficulty: label, notes: [], lengthSec });
@@ -500,6 +508,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
       const pb = pitchMed(x.t - 0.09, x.t - 0.02); const pLate = pitchMed(x.t + 0.1, x.t + 0.17);
       if (x.pitch < 7.6 || (pb > 0 && pLate > 0 && Math.abs(pLate - pb) < 0.03)) x.change = 0;
     }
+    if (ai) { x.vocal = x.sing ? 0.35 + 0.65 * Math.min(1.5, x.melR) : 0; continue; }
     x.vocal = x.pitch > 0 ? 0.6 * x.change + 0.4 * Math.min(1.5, x.melR) * (drumHit && x.change < 0.5 ? 0.25 : 1) : 0;
   }
   // 박(4분) 단위: 박 자리와 바로 옆 16분(살짝 이르거나 늦은 소리)까지 봄
@@ -510,7 +519,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
   for (let bi = bk0; bi <= bk1; bi++) {
     const x = sub.get(bi * 4); if (!x) continue;
     // 소리가 없는 박은 후보(ev)를 비워 둠. 지문(f)은 반복 찾기에 필요해서 남김
-    const near = [sub.get(bi * 4 - 1), x, sub.get(bi * 4 + 1)].filter(Boolean);
+    const near = ai ? [x] : [sub.get(bi * 4 - 1), x, sub.get(bi * 4 + 1)].filter(Boolean);
     const b = { bi, t: x.t, inM: x.inM, pitch: x.pitch || pitchMed(x.t, x.t + unit * 0.5), ev: [] };
     if (x.on) for (const ty of types) {
       const v = Math.max(x[ty], ...near.map((y) => y[ty] * 0.8));
@@ -528,7 +537,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
   const halves = new Map();
   if (cfg.halves) for (let bi = bk0; bi <= bk1; bi++) {
     const x = sub.get(bi * 4 + 2); if (!x || !x.inM || !x.on) continue;
-    const near = [sub.get(bi * 4 + 1), x, sub.get(bi * 4 + 3)].filter(Boolean);
+    const near = ai ? [x] : [sub.get(bi * 4 + 1), x, sub.get(bi * 4 + 3)].filter(Boolean);
     const hb = { bi: bi + 0.5, t: x.t, inM: true, pitch: x.pitch || pitchMed(x.t, x.t + unit * 0.3), ev: [] };
     for (const ty of types) {
       const v = Math.max(x[ty], ...near.map((y) => y[ty] * 0.7));
@@ -536,6 +545,16 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
       hb.ev.push({ type: ty, str: v, score: v * weight[ty] + rng() * 0.01 });
     }
     if (hb.ev.length) { hb.ev.sort((p, q) => q.score - p.score); halves.set(bi + 0.5, hb); }
+  }
+
+  // 반의반박(16분) 자리: 방법 C 의 어려움에서, 목소리나 드럼이 뚜렷할 때만
+  const quarters = new Map();
+  if (cfg.quarters) for (let k = bk0 * 4; k <= bk1 * 4 + 3; k++) {
+    if (k % 2 === 0) continue;
+    const x = sub.get(k); if (!x || !x.inM || !x.on) continue;
+    const q = { bi: k / 4, t: x.t, inM: true, pitch: x.pitch || pitchMed(x.t, x.t + unit * 0.2), ev: [] };
+    for (const ty of types) if (ty !== 'hat' && x[ty] >= STREAM_THR[ty] * 2.2) q.ev.push({ type: ty, str: x[ty], score: x[ty] * weight[ty] + rng() * 0.01 });
+    if (q.ev.length) { q.ev.sort((p, r) => r.score - p.score); quarters.set(k / 4, q); }
   }
 
   // 2) 구간 닮음 비교: n박짜리 두 구간. 드럼·보컬 모양 코사인 + 박마다 대표음의 '음이름' 차이(옥타브 오검출 무시)
@@ -559,6 +578,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
     for (let i = 0; i < segs.length; i++) { if (!segs[i]) continue; for (let j = 0; j < i - 0; j++) if (segs[j] && simSeg(segs[j], segs[i], 0.85, 1.0)) { rep++; break; } }
     if (rep > bestRep) { bestRep = rep; bestO = o; }
   }
+  if (ai) bestO = 0; // 첫 박이 이미 마디의 첫 박으로 맞춰져 있음
 
   // 3) 채보: 4마디 구간씩. 앞의 닮은 구간이 있으면 통째 복사, 아니면 마디별(닮은 마디 복사 또는 새로 만들기)
   const lanes = roleLanes(keys);
@@ -602,6 +622,11 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
       const hc = []; for (let i = 0; i < 4; i++) { const h = halves.get(bs + i + 0.5); if (h) hc.push(h); }
       hc.sort((p, q) => q.ev[0].score - p.ev[0].score);
       let n = 0; for (const h of hc) { if (n >= cfg.halves) break; if (h.bi <= holdEndBi) continue; chosen.push(h); n++; }
+    }
+    if (cfg.quarters) {
+      const qc = []; for (let i = 0; i < 4; i++) for (const f of [0.25, 0.75]) { const q = quarters.get(bs + i + f); if (q && q.bi > holdEndBi) qc.push(q); }
+      qc.sort((p, q) => q.ev[0].score - p.ev[0].score);
+      chosen.push(...qc.slice(0, cfg.quarters));
     }
     chosen.sort((p, q) => p.bi - q.bi);
     for (const b of chosen) {

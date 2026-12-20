@@ -23,11 +23,9 @@ with zipfile.ZipFile(zip_path) as src:
     infos = [(real_name(i), i) for i in src.infolist()]
     names = [n for n, _ in infos]
     missing = [n for n in replace if n not in names]
-    if missing:
-        sys.exit('zip 안에 없는 파일: ' + ', '.join(missing))
     new_data = {n: open(p, 'rb').read() for n, p in replace.items()}
     changed = [n for n, i in infos if n in new_data and src.read(i) != new_data[n]]
-    if not changed and all(i.flag_bits & 0x800 or i.filename.isascii() for _, i in infos):
+    if not changed and not missing and all(i.flag_bits & 0x800 or i.filename.isascii() for _, i in infos):
         print('zip: 바뀐 파일 없음')
         sys.exit(0)
     tmp = zip_path + '.tmp'
@@ -37,5 +35,9 @@ with zipfile.ZipFile(zip_path) as src:
             new.compress_type = zipfile.ZIP_DEFLATED
             new.external_attr = info.external_attr
             dst.writestr(new, new_data[name] if name in changed else src.read(info))  # 한글 이름은 UTF-8 표시와 함께 저장됨
+        for name in missing:  # 새로 생긴 파일은 추가
+            new = zipfile.ZipInfo(name, now)
+            new.compress_type = zipfile.ZIP_DEFLATED
+            dst.writestr(new, new_data[name])
 os.replace(tmp, zip_path)
-print('zip 갱신: ' + (', '.join(changed) or '파일 이름 표시만'))
+print('zip 갱신: ' + (', '.join(changed + missing) or '파일 이름 표시만'))

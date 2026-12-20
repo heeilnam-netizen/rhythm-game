@@ -167,13 +167,25 @@ $worker = {
           if (-not $pyExe -or $pyExe -like '*\WindowsApps\*') {
             $pyExe = (Get-ChildItem -Path "$env:LOCALAPPDATA\Programs\Python\Python*\python.exe", "C:\Python*\python.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName)
           }
-          if (-not $pyScript -or -not $pyExe) {
+          # 방법 C(mode=ai): 따로 설치한 ai 폴더의 파이썬(PyTorch·Demucs·Beat This!)으로 분석. 없으면 no-ai → 게임이 B 로 대신함
+          $aiMode = ($req.QueryString['mode'] -eq 'ai')
+          if ($aiMode) {
+            $aiDir = @((Join-Path $Here 'ai'), (Join-Path (Split-Path -Parent $Here) 'ai')) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'venv\Scripts\python.exe') } | Select-Object -First 1
+            $pyScript = @((Join-Path $Here 'analyze_ai.py'), (Join-Path (Split-Path -Parent $Here) 'launcher\analyze_ai.py')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+            $pyExe = if ($aiDir) { Join-Path $aiDir 'venv\Scripts\python.exe' } else { $null }
+            if ($aiDir) { $env:TORCH_HOME = Join-Path $aiDir 'models' }
+          }
+          if ($aiMode -and (-not $pyScript -or -not $pyExe)) {
+            $res.StatusCode = 501
+            $b = [System.Text.Encoding]::UTF8.GetBytes('{"error":"no-ai"}'); $res.ContentType = 'application/json'
+            $res.ContentLength64 = $b.Length; $res.OutputStream.Write($b, 0, $b.Length)
+          } elseif (-not $pyScript -or -not $pyExe) {
             $res.StatusCode = 501
             $b = [System.Text.Encoding]::UTF8.GetBytes('{"error":"no-python"}'); $res.ContentType = 'application/json'
             $res.ContentLength64 = $b.Length; $res.OutputStream.Write($b, 0, $b.Length)
           } else {
             $cacheDir = [System.IO.Path]::GetTempPath()
-            $jsonCache = Join-Path $cacheDir ("kbrg_yt_" + $qs + "_py_v3.json")
+            $jsonCache = Join-Path $cacheDir ("kbrg_yt_" + $qs + $(if ($aiMode) { "_ai_v1.json" } else { "_py_v3.json" }))
             if (-not (Test-Path -LiteralPath $jsonCache)) {
               $cached = Get-ChildItem -Path (Join-Path $cacheDir ("kbrg_yt_" + $qs + ".*")) -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.m4a','.webm','.mp3','.opus','.ogg' } | Select-Object -First 1
               if (-not $cached) {

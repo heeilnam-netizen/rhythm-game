@@ -258,7 +258,7 @@ export const settingsScreen = {
         h('h2', { class: 'ui-set-h' }, '플레이'),
         row('keys', '건반 수', '휴대폰은 5개가 쉬워요.', seg({ label: '건반 수', value: s.keys, options: [{ value: 5, label: '5개' }, { value: 7, label: '7개' }], onChange: (v) => { setPref('keysChosen', true); saveSettings({ keys: v }); } })),
         row('speed', '노트 속도', '빠를수록 노트 사이가 넓어져요.', stepper({ label: '노트 속도', value: s.speed, min: 1, max: 4, step: 0.5, format: (v) => v.toFixed(1) + '배', onChange: (v) => saveSettings({ speed: v }) })),
-        row('music', '멜로디 분석 방식', 'A(브라우저)는 모든 기기, B(Python 정밀)는 PC 실행기 전용이에요.', seg({ label: '멜로디 분석 방식', value: s.analysisMode || 'browser', options: [{ value: 'browser', label: 'A (브라우저)' }, { value: 'python', label: 'B (Python 정밀)' }], onChange: (v) => saveSettings({ analysisMode: v }) })),
+        row('music', '멜로디 분석 방식', 'A는 어디서나, B와 C는 PC 실행기에서만 돼요. C가 가장 정확해요(AI가 설치된 PC 전용).', seg({ label: '멜로디 분석 방식', value: s.analysisMode || 'browser', options: [{ value: 'browser', label: 'A (브라우저)' }, { value: 'python', label: 'B (Python 정밀)' }, { value: 'ai', label: 'C (AI 정밀)' }], onChange: (v) => saveSettings({ analysisMode: v }) })),
         row('music', '보통·어려움 난이도', (() => { const c = diffConfig(); const t = (x) => `정박 ${x.perBar}·반박 ${x.halves}·동시 ${x.chordMax}개(${CHORD_LEVELS[x.chordLv].name})`; return `보통: ${t(c.normal)} / 어려움: ${t(c.hard)} · 관리자가 정해요`; })(), h('span')),
         row('sparkle', '화려한 효과', '느린 기기에서는 꺼 주세요.', toggle({ label: '화려한 효과', checked: s.effects !== false, onChange: (v) => saveSettings({ effects: v }) }))),
       h('section', { class: 'card ui-set-group' },

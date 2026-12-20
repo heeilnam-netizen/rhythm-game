@@ -62,7 +62,7 @@ export function normalizeSettings(s) {
     sfx: typeof s.sfx === 'boolean' ? s.sfx : d.sfx,
     effects: typeof s.effects === 'boolean' ? s.effects : d.effects,
     laneCover: num(s.laneCover, d.laneCover, 0, 0.6),
-    analysisMode: ['browser', 'python'].includes(s.analysisMode) ? s.analysisMode : d.analysisMode,
+    analysisMode: ['browser', 'python', 'ai'].includes(s.analysisMode) ? s.analysisMode : d.analysisMode,
   };
 }
 function normalizeRecord(r) {
