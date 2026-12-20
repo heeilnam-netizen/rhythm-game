@@ -323,7 +323,8 @@ export async function loginGh({ token, repo, branch = 'main' }) {
 
 async function getGhFile(auth, filePath) {
   const url = `https://api.github.com/repos/${auth.repo}/contents/${filePath}?ref=${encodeURIComponent(auth.branch || 'main')}`;
-  const res = await fetch(url, { headers: ghHeaders(auth.token) });
+  // GitHub 응답은 브라우저가 60초 동안 묵혀 둠 → 방금 올린 뒤 또 올리면 옛 sha 로 거절(409)되므로 항상 새로 받기
+  const res = await fetch(url, { cache: 'no-store', headers: ghHeaders(auth.token) });
   if (res.status === 404) return { sha: null, text: '' };
   if (!res.ok) throw new Error(`GitHub 조회 실패 (${res.status})`);
   const data = await res.json();
@@ -334,7 +335,7 @@ async function getGhFile(auth, filePath) {
 async function getGhRaw(auth, filePath) {
   try {
     const url = `https://api.github.com/repos/${auth.repo}/contents/${filePath}?ref=${encodeURIComponent(auth.branch || 'main')}`;
-    const res = await fetch(url, { headers: { ...ghHeaders(auth.token), Accept: 'application/vnd.github.raw' } });
+    const res = await fetch(url, { cache: 'no-store', headers: { ...ghHeaders(auth.token), Accept: 'application/vnd.github.raw' } });
     return res.ok ? await res.text() : '';
   } catch { return ''; }
 }
@@ -356,7 +357,7 @@ async function putGhFile(auth, filePath, textContent, message, sha = null) {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err?.message || `GitHub 업로드 실패 (${filePath}: ${res.status})`);
+    const e = new Error(err?.message || `GitHub 업로드 실패 (${filePath}: ${res.status})`); e.status = res.status; throw e;
   }
   return res.json();
 }
@@ -405,6 +406,13 @@ export async function setSharedPrices(prices) {
 }
 
 export async function pushGhLibrary(songsList = null, message = 'Update yt-library.json', replace = false) {
+  // 다른 기기가 그 사이에 올렸으면(409) 최신 목록을 다시 받아 합쳐서 한 번 더
+  for (let i = 0; ; i++) {
+    try { return await pushGhLibraryOnce(songsList, message, replace); }
+    catch (e) { if (e?.status !== 409 || i >= 2) throw e; await new Promise((r) => setTimeout(r, 700 * (i + 1))); }
+  }
+}
+async function pushGhLibraryOnce(songsList, message, replace) {
   const auth = getGhAuth();
   if (!isAdmin()) throw new Error('관리자 로그인이 필요해요.');
   const remote = await fetchGhLibrary(auth);
