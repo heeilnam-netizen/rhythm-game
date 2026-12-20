@@ -243,7 +243,8 @@ export function analyzeEnvelope(env, lengthSec, { onProgress } = {}) {
   // 첫 박: 소리가 시작된 곳 이후 첫 박(약간의 여유)
   let k = Math.ceil((startF - best.phi - P * 0.25) / P);
   let fbF = best.phi + k * P;
-  const firstBeat = env.t0 + fbF / rate;
+  let firstBeat = env.t0 + fbF / rate;
+  while (firstBeat < 0) firstBeat += 60 / best.bpm; // 0 으로 자르면 노트 전체가 밀리므로 다음 박으로 옮김
   // 4) 신뢰도
   const contrast = best.sal.on > 0 ? Math.max(0, best.sal.s) / best.sal.on : 0; // 0~1
   const second = judged.find((j) => !isMultiple(j.bpm, best.bpm));

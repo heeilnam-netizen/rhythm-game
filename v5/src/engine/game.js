@@ -12,6 +12,7 @@ import { SynthClock, MediaClock, YouTubeClock, LeadInClock, TailClock } from './
 import { envelopeForFile, cachedYouTubeAnalysis, canonicalEnv } from './analyze.js';
 import { chartStyle, diffConfig, cleanDiff, DEFAULT_DIFF, diffSig } from './chartconfig.js';
 import { createPlayer, youtubeErrorMessage } from './youtube.js';
+import { getYtAdjust, setYtAdjust, hitTiming } from './ytadjust.js';
 
 export const KEYMAP = {
   5: [['KeyD', 'D'], ['KeyF', 'F'], ['Space', 'SPACE'], ['KeyJ', 'J'], ['KeyK', 'K']],
@@ -427,16 +428,16 @@ class Game {
   offsetSec() { return (this.settings.audioOffsetMs || 0) / 1000; }
   /** 들린 곡 시각(오프셋 적용). p 는 performance.now() 기준 ms(이벤트 timeStamp) */
   songTime(p = performance.now()) { return this.clock ? this.clock.now(p) - this.offsetSec() + this.ytAdjSec() : -10; }
-  ytAdjKey() { return this.song?.type === 'youtube' && this.song.videoId ? 'sb5:ytadj:' + this.song.videoId : null; }
+  ytAdjId() { return this.song?.type === 'youtube' && this.song.videoId ? this.song.videoId : null; }
   ytAdjSec() {
-    if (this._ytAdj == null) { const k = this.ytAdjKey(); let v = 0; try { v = k ? Number(localStorage.getItem(k)) || 0 : 0; } catch {} this._ytAdj = Math.max(-300, Math.min(300, v)); }
+    if (this._ytAdj == null) this._ytAdj = getYtAdjust(this.ytAdjId());
     return this._ytAdj / 1000;
   }
   /** 플레이 중 [ ] 키: 이 영상만 노트 박자를 10ms씩 당기기/미루기(+ = 노트가 더 일찍 옴) */
   nudgeYt(d) {
-    const k = this.ytAdjKey(); if (!k) return;
-    this._ytAdj = Math.max(-300, Math.min(300, Math.round((this.ytAdjSec() * 1000 + d) / 5) * 5));
-    try { localStorage.setItem(k, String(this._ytAdj)); } catch {}
+    const id = this.ytAdjId(); if (!id) return;
+    this._ytAdj = setYtAdjust(id, this.ytAdjSec() * 1000 + d);
+    this.hitDeltas = []; // 바꾸기 전 타격은 결과 화면의 박자 계산에서 뺌
     const el = this.judgeEl; if (el) {
       el.className = 'en-judge en-j-great';
       el.replaceChildren(h('small', null, `박자 ${this._ytAdj > 0 ? '+' : ''}${this._ytAdj}ms ${this._ytAdj > 0 ? '노트 당김' : this._ytAdj < 0 ? '노트 미룸' : ''}`));
@@ -461,7 +462,7 @@ class Game {
         if (this.phase === 'paused') this.resume(); else this.pause();
         return;
       }
-      if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && this.ytAdjKey()) {
+      if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && this.ytAdjId()) {
         e.preventDefault(); this.nudgeYt(e.code === 'BracketRight' ? 10 : -10); return;
       }
       const lane = this.map.findIndex(([c]) => c === e.code);
@@ -544,6 +545,7 @@ class Game {
   onJudge(ev) {
     if (ev.failed && !this.finished && this.phase !== 'ended') { this.updateHud?.(true); setTimeout(() => this.finish(), 0); }
     const P = performance.now();
+    if (ev.deltaMs != null && ev.part !== 'tail' && (ev.judge === 'perfect' || ev.judge === 'great' || ev.judge === 'good')) (this.hitDeltas ||= []).push(ev.deltaMs);
     if (ev.judge === 'empty') {
       if (this.settings.sfx) this.bus?.empty();
     } else if (ev.judge === 'miss' || ev.judge === 'break') {
@@ -875,6 +877,7 @@ class Game {
       hardStyle: this.difficulty === 'hard' && s.type !== 'original' ? (s.hardStyle || chartStyle()) : 0,
       chartSig: this.difficulty !== 'easy' ? diffSig(this.diffCfg) : '',
       speed: +this.settings.speed || 2,
+      timing: hitTiming(this.hitDeltas),
     };
     this.result = result;
     this.setPhase('ended');

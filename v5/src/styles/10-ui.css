@@ -397,6 +397,8 @@ body.shell-off #shellHeader,body.shell-off #shellTabs{display:none}
 .ui-judge b{font-size:1.2rem}
 .ui-judge-perfect span{color:var(--gold)}.ui-judge-great span{color:var(--pink-2)}.ui-judge-good span{color:var(--cyan)}.ui-judge-miss span{color:var(--err)}
 .ui-res-extra{display:flex;gap:14px;flex-wrap:wrap;color:var(--text-mute);font-size:var(--fs-sm)}
+.ui-res-timing{margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(53,224,255,.08);border:1px solid rgba(53,224,255,.25);font-size:.9rem}
+.ui-res-timing p{margin:0 0 6px}.ui-res-timing small{display:block;margin:0 0 6px}.ui-res-timing .ui-btn-row{margin:0;flex-wrap:wrap}
 .ui-res-extra b{color:var(--text)}
 .ui-res-side{display:flex;flex-direction:column;gap:12px}
 .ui-res-av{height:220px;display:flex;align-items:flex-end;justify-content:center;overflow:hidden;border-radius:16px;background:radial-gradient(70% 70% at 50% 100%,rgba(255,79,163,.28),transparent 70%)}

@@ -5,6 +5,7 @@ import * as CharComp from '../char/components.js';
 import { profile, avatar, fmtNum, diffLabel } from './common.js';
 import { icon } from './icons.js';
 import * as Scores from '../online/scores.js';
+import { getYtAdjust, setYtAdjust, suggestAdjust } from '../engine/ytadjust.js';
 import * as YtLib from '../engine/ytlibrary.js';
 
 // 점수판: 이 곡(난이도·건반 수 같은 것끼리) 순위
@@ -59,6 +60,27 @@ function moodOf(r) {
   return 'basic';
 }
 
+// 유튜브 곡: 계속 늦게/일찍 쳤으면 이 곡만 박자를 맞춰 줌(휴대폰에는 [ ] 키가 없어서 여기서)
+function timingBox(r, song) {
+  const id = song?.type === 'youtube' ? song.videoId : null; if (!id || !r.timing) return null;
+  const box = h('div', { class: 'ui-res-timing' });
+  const start = getYtAdjust(id); const m = r.timing.median;
+  const label = (v) => (v ? `${Math.abs(v)}ms ${v > 0 ? '일찍' : '늦게'}` : '그대로');
+  const draw = (applied) => {
+    const cur = getYtAdjust(id); const next = suggestAdjust(start, r.timing);
+    const btns = [];
+    if (!applied && Math.abs(m) >= 15 && next !== cur) btns.push(h('button', { type: 'button', class: 'btn btn-sm btn-primary', onclick: () => { setYtAdjust(id, next); draw(true); } }, '이 곡 박자 맞추기'));
+    if (cur) btns.push(h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => { setYtAdjust(id, 0); draw(true); } }, '처음 박자로'));
+    box.replaceChildren(...[
+      h('p', null, applied ? `저장했어요. 다음 판부터 노트가 원래보다 ${cur ? label(cur) + ' 와요.' : '처음 박자대로 와요.'}`
+        : Math.abs(m) >= 15 ? `평균 ${Math.abs(m)}ms ${m > 0 ? '늦게' : '일찍'} 쳤어요. 박자가 안 맞게 느껴졌다면 맞춰 보세요.` : `박자를 잘 맞춰 쳤어요. (평균 ${Math.abs(m)}ms 차이)`),
+      !applied && cur ? h('small', { class: 'ui-dim' }, `지금 이 곡은 노트가 원래보다 ${label(cur)} 오게 맞춰져 있어요.`) : null,
+      btns.length ? h('div', { class: 'ui-btn-row' }, btns) : null].filter(Boolean));
+  };
+  draw(false);
+  return box;
+}
+
 export const resultScreen = {
   tab: 'play',
   mount(el, params = {}) {
@@ -91,7 +113,8 @@ export const resultScreen = {
             h('div', null, h('small', null, '최대 콤보'), h('b', null, fmtNum(r.maxCombo)))),
           h('div', { class: 'ui-res-judges' }, JUDGES.map(([k, label]) =>
             h('div', { class: 'ui-judge ui-judge-' + k }, h('span', null, label), h('b', null, fmtNum(counts[k] || 0))))),
-          extra.length ? h('p', { class: 'ui-res-extra' }, extra.map(([l, n]) => h('span', null, l + ' ', h('b', null, fmtNum(n)), '개'))) : null),
+          extra.length ? h('p', { class: 'ui-res-extra' }, extra.map(([l, n]) => h('span', null, l + ' ', h('b', null, fmtNum(n)), '개'))) : null,
+          timingBox(r, song)),
         h('section', { class: 'card ui-res-side' }, avBox, rewardBox),
         lbBox),
       h('div', { class: 'ui-sticky-cta ui-res-actions' },

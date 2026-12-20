@@ -88,6 +88,16 @@ async function fetchJsonSafe(url, opts = {}, timeoutMs = 2500) {
   } catch { return null; }
 }
 
+// 첫 박이 0 보다 조금 앞이라 0 으로 잘려 저장된 곡(2026-12-20 원본 소리로 다시 잰 값). t0 = 저장된 소리 세기의 시간 보정
+const FIRST_BEAT_FIX = { '-e7Cv-G4UmQ': { firstBeat: 0.37 }, Kjw8Mggqyoc: { firstBeat: 0.349, t0: -0.045 } };
+function fixFirstBeat(raw, bpm) {
+  let firstBeat = Number(raw.firstBeat) || 0; let packedEnv = raw.packedEnv || (raw.env ? packEnv(raw.env) : null);
+  const fix = firstBeat === 0 && Object.hasOwn(FIRST_BEAT_FIX, raw.videoId) ? FIRST_BEAT_FIX[raw.videoId] : null;
+  if (fix) { firstBeat = fix.firstBeat; if (fix.t0 && packedEnv && typeof packedEnv === 'object') packedEnv = { ...packedEnv, t0: (+packedEnv.t0 || 0) + fix.t0 }; }
+  while (firstBeat < 0) firstBeat += 60 / bpm; // 음수를 0 으로 자르면 노트 전체가 밀림
+  return { firstBeat: Math.round(firstBeat * 1000) / 1000, packedEnv };
+}
+
 function normalizeEntry(raw) {
   if (!raw || !raw.videoId || !/^[A-Za-z0-9_-]{11}$/.test(raw.videoId)) return null;
   const bpm = Number(raw.bpm);
@@ -96,10 +106,9 @@ function normalizeEntry(raw) {
     videoId: raw.videoId,
     title: String(raw.title || '유튜브 노래').slice(0, 60),
     bpm: Math.round(bpm * 100) / 100,
-    firstBeat: Math.max(0, Number(raw.firstBeat) || 0),
+    ...fixFirstBeat(raw, bpm),
     lengthSec: Math.max(0, Number(raw.lengthSec) || 0),
     method: raw.method || 'auto',
-    packedEnv: raw.packedEnv || (raw.env ? packEnv(raw.env) : null),
     updatedAt: Number(raw.updatedAt) || 0,
   };
 }
