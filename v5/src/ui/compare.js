@@ -4,6 +4,7 @@ import { modal } from '../core/router.js';
 import { getAudioContext, unlockAudio, SoundBus } from '../engine/audio.js';
 import { analyzeYouTubeServer, analyzeYouTubePython, unpackEnv, packEnv } from '../engine/analyze.js';
 import { buildCustomChart, hashStr } from '../engine/chart.js';
+import { dueNotes, keySound } from '../engine/keysound.js';
 import { chartStyle, diffConfig } from '../engine/chartconfig.js';
 import { getSettings, seg, fmtClock } from './common.js';
 import { icon } from './icons.js';
@@ -59,16 +60,11 @@ export function openCompare({ videoId, title, onPick }) {
     playing = true; sounded = pos - 0.001; timer = setInterval(pump, 25);
   }
   function seek(t) { const was = playing; pause(); pos = Math.max(0, Math.min(buffer.duration - 0.3, t)); if (was) play().then(drawBtn); }
-  // 고른 악보의 노트만 미리 예약해 소리 냄. 드럼 노트는 낮은 소리, 노래 노트는 높은 소리
+  // 고른 악보의 노트를 하나도 빠짐없이(동시 노트도 각각) 미리 예약해 소리 냄
   function pump() {
     if (!playing) return;
-    const until = now() + 0.12; let last = -1;
-    for (const n of sel?.notes || []) {
-      if (n.time <= sounded) continue; if (n.time > until) break;
-      const at = startAt + n.time - pos; const drum = !!n.src && !n.src.startsWith('vocal');
-      if (n.time - last < 0.01) continue; last = n.time; // 동시 노트는 한 번만
-      if (drum) bus.tone(at, 330, 0.07, 0.5, 'triangle', bus.master); else bus.tone(at, 1320, 0.06, 0.32, 'sine', bus.master);
-    }
+    const until = now() + 0.12;
+    for (const n of dueNotes(sel?.notes || [], sounded, until)) keySound(bus, startAt + n.time - pos, n.src);
     sounded = until;
   }
 
@@ -132,7 +128,7 @@ export function openCompare({ videoId, title, onPick }) {
     }
     build(); select(cols[cols.length - 1]); drawBtn();
     body.replaceChildren(
-      h('p', { class: 'ui-hint' }, '세 악보가 같이 내려와요. 악보를 누르면 그 악보의 건반 소리가 나요. 높은 소리는 노래, 낮은 소리는 드럼이에요.' + (fails.length ? ` (${fails.join('·')}는 이 PC에서 분석하지 못했어요)` : '')),
+      h('p', { class: 'ui-hint' }, '세 악보가 같이 내려와요. 악보를 누르면 그 악보의 건반 소리가 나요. \'띵\'은 노래, \'톡\'·\'치익\'은 드럼이에요.' + (fails.length ? ` (${fails.join('·')}는 이 PC에서 분석하지 못했어요)` : '')),
       h('div', { class: 'ui-cmp-cols', style: `--n:${cols.length}` }, cols.map((c) => c.el)),
       h('div', { class: 'ui-cmp-ctl' }, playBtn, bar, clock),
       h('div', { class: 'ui-cmp-opts' },
