@@ -236,21 +236,34 @@ export function analyzeEnvelope(env, lengthSec, { onProgress } = {}) {
   judged.sort((a, b) => b.score - a.score);
   onProgress?.(0.8);
   let best = judged[0];
-  // 3) 미세 조정
-  const fine = refine(es, rate, best.bpm, startF, endF, 0.004, 0.01, 1);
-  best = { ...best, bpm: fine.bpm, phi: fine.phi };
-  const P = (60 * rate) / best.bpm;
-  // 첫 박: 소리가 시작된 곳 이후 첫 박(약간의 여유)
-  let k = Math.ceil((startF - best.phi - P * 0.25) / P);
-  let fbF = best.phi + k * P;
-  let firstBeat = env.t0 + fbF / rate;
-  while (firstBeat < 0) firstBeat += 60 / best.bpm; // 0 으로 자르면 노트 전체가 밀리므로 다음 박으로 옮김
+  // 2-1) 3분의 2 착각 바로잡기(예: 128 을 85.33 으로): 박을 셋으로 나눈 자리가 박만큼 세고 가운데(½)가 비면, 진짜 박은 1.5배 빠른 쪽.
+  //      셋잇단 곡(6/8·셔플)도 똑같이 보여서 둘 중 무엇인지는 사람이 고르게 함(choices)
+  let swapped = null;
+  if (looksTriple(es, (60 * rate) / best.bpm, best.phi, startF, endF) && best.bpm * 1.5 <= MAX_BPM) {
+    const b = best.bpm * 1.5;
+    let alt = judged.find((x) => Math.abs(x.bpm - b) < 1.5);
+    if (!alt) { const r = refine(es, rate, b, startF, endF, 0.02, 0.1); const sal = salience(es, (60 * rate) / r.bpm, r.phi, startF, endF); alt = { bpm: r.bpm, phi: r.phi, sal, score: sal.s * (0.4 + 0.6 * prior(r.bpm)) }; judged.push(alt); }
+    swapped = best; best = alt;
+  }
+  const bestRaw = best;
+  // 3) 미세 조정 + 첫 박(소리가 시작된 곳 이후 첫 박, 약간의 여유)
+  const tune = (c) => {
+    const fine = refine(es, rate, c.bpm, startF, endF, 0.004, 0.01, 1);
+    const P = (60 * rate) / fine.bpm;
+    const k = Math.ceil((startF - fine.phi - P * 0.25) / P);
+    let fb = env.t0 + (fine.phi + k * P) / rate;
+    while (fb < 0) fb += 60 / fine.bpm; // 0 으로 자르면 노트 전체가 밀리므로 다음 박으로 옮김
+    return { bpm: fine.bpm, phi: fine.phi, firstBeat: Math.round(fb * 1000) / 1000 };
+  };
+  const tuned = tune(best);
+  best = { ...best, bpm: tuned.bpm, phi: tuned.phi };
+  const firstBeat = tuned.firstBeat;
   // 4) 신뢰도
   const contrast = best.sal.on > 0 ? Math.max(0, best.sal.s) / best.sal.on : 0; // 0~1
   const second = judged.find((j) => !isMultiple(j.bpm, best.bpm));
   const margin = second ? Math.max(0, 1 - Math.max(0, second.score) / Math.max(1e-9, best.score)) : 1;
-  const octave = judged.find((j) => j !== judged[0] && isMultiple(j.bpm, judged[0].bpm) && Math.abs(j.bpm - judged[0].bpm) > 1);
-  const octMargin = octave ? Math.max(0, 1 - Math.max(0, octave.score) / Math.max(1e-9, judged[0].score)) : 1;
+  const octave = judged.find((j) => j !== bestRaw && isMultiple(j.bpm, bestRaw.bpm) && Math.abs(j.bpm - bestRaw.bpm) > 1);
+  const octMargin = octave ? Math.max(0, 1 - Math.max(0, octave.score) / Math.max(1e-9, bestRaw.score)) : 1;
   const half = Math.floor((startF + endF) / 2);
   let agree = 1;
   if (endF - startF > rate * 16) {
@@ -260,11 +273,24 @@ export function analyzeEnvelope(env, lengthSec, { onProgress } = {}) {
   const lenFactor = Math.min(1, (endF - startF) / (rate * 20));
   let confidence = Math.max(0, Math.min(1, (0.15 + 0.85 * Math.min(1, contrast * 1.4)) * (0.5 + 0.5 * margin) * (0.4 + 0.6 * agree) * (0.6 + 0.4 * lenFactor) * Math.min(1, 0.55 + 3 * octMargin)));
   confidence = Math.round(confidence * 100) / 100;
-  const candidates = [best.bpm];
-  for (const j of judged) if (candidates.length < 3 && !candidates.some((c) => Math.abs(c - j.bpm) < 1.5)) candidates.push(round2(j.bpm));
-  for (const m of [2, 0.5]) { const v = best.bpm * m; if (candidates.length < 3 && v >= MIN_BPM && v <= MAX_BPM && !candidates.some((c) => Math.abs(c - v) < 1.5)) candidates.push(round2(v)); }
+  // 후보마다 그 빠르기에 맞는 첫 박을 같이 줌(빠르기만 바꾸고 첫 박을 그대로 두면 노트 전체가 어긋남)
+  const picked = [{ bpm: round2(best.bpm), firstBeat, rel: 1 }];
+  const add = (c, rel) => { if (picked.length < 3 && !picked.some((x) => Math.abs(x.bpm - c.bpm) < 1.5)) { const t = tune(c); picked.push({ bpm: round2(t.bpm), firstBeat: t.firstBeat, rel: Math.round(rel * 100) / 100 }); } };
+  if (swapped) add(swapped, swapped.score / Math.max(1e-9, bestRaw.score));
+  for (const j of judged) add(j, j.score / Math.max(1e-9, bestRaw.score));
+  for (const m of [2, 0.5]) { const v = best.bpm * m; if (v >= MIN_BPM && v <= MAX_BPM) add({ bpm: v }, 0); }
+  // 둘 중 어느 쪽인지 소리만으로 정하기 어려우면 두 개를 내어 사람이 고르게 함 (첫 번째가 추천)
+  const rival = swapped ? picked[1] : picked.slice(1).find((c) => c.rel >= CLOSE_CALL);
+  const choices = rival ? [picked[0], rival].map(({ bpm, firstBeat: fb }) => ({ bpm, firstBeat: fb })) : null;
   onProgress?.(1);
-  return { bpm: round2(best.bpm), firstBeat: Math.round(firstBeat * 1000) / 1000, confidence, candidates: candidates.map(round2), lengthSec, env };
+  return { bpm: round2(best.bpm), firstBeat, confidence, candidates: picked.map((c) => c.bpm), beats: picked, choices, lengthSec, env };
+}
+const CLOSE_CALL = 0.85; // 2등 점수가 1등의 이만큼이면 "헷갈림"
+/** 박 사이를 셋으로 나눈 두 자리가 박만큼 세고, 한가운데는 비어 있나 */
+function looksTriple(es, P, phi, from, to) {
+  const on = combMean(es, P, phi, from, to); const half = combMean(es, P, phi + P / 2, from, to);
+  const third = Math.min(combMean(es, P, phi + P / 3, from, to), combMean(es, P, phi + (2 * P) / 3, from, to));
+  return on > 0 && third > on * 0.6 && half < third * 0.5;
 }
 function round2(v) { return Math.round(v * 100) / 100; }
 function isMultiple(a, b) { const r = a > b ? a / b : b / a; return [1, 1.5, 2, 3, 4].some((m) => Math.abs(r - m) < 0.03); }
@@ -402,7 +428,7 @@ export async function analyzeYouTubeServer(videoId, { onStage, signal } = {}) {
   if (signal?.aborted) throw codeErr('aborted', '취소했어요.');
   await new Promise((r) => setTimeout(r, 0));
   const r = analyzeSamples(mono, sr);
-  const out = { bpm: r.bpm, firstBeat: r.firstBeat, confidence: r.confidence, candidates: r.candidates, lengthSec: Math.round(r.lengthSec * 100) / 100, env: r.env, scanRate: 0, mode: 'browser' };
+  const out = { bpm: r.bpm, firstBeat: r.firstBeat, confidence: r.confidence, candidates: r.candidates, beats: r.beats, choices: r.choices, lengthSec: Math.round(r.lengthSec * 100) / 100, env: r.env, scanRate: 0, mode: 'browser' };
   onStage?.('done', out);
   return out;
 }
@@ -447,7 +473,7 @@ export async function analyzeYouTubePython(videoId, { onStage, signal } = {}) {
     ...(j.hatB64 ? { hat: b64ToF32(j.hatB64) } : {}),
   };
   const a = analyzeEnvelope(env, +j.lengthSec || (env.data.length / env.rate));
-  const out = { bpm: a.bpm, firstBeat: a.firstBeat, confidence: a.confidence, candidates: a.candidates, lengthSec: +j.lengthSec || a.lengthSec, env, scanRate: 0, mode: 'python' };
+  const out = { bpm: a.bpm, firstBeat: a.firstBeat, confidence: a.confidence, candidates: a.candidates, beats: a.beats, choices: a.choices, lengthSec: +j.lengthSec || a.lengthSec, env, scanRate: 0, mode: 'python' };
   onStage?.('done', out);
   return out;
 }
@@ -462,7 +488,7 @@ export async function analyzeFile(file, { onProgress, signal } = {}) {
   const r = analyzeSamples(mono, sr, { onProgress: (p) => onProgress?.(0.3 + p * 0.7) });
   if (signal?.aborted) throw abortErr();
   analysisCache.set(file, { env: r.env, bpm: r.bpm, firstBeat: r.firstBeat });
-  return { bpm: r.bpm, firstBeat: r.firstBeat, confidence: r.confidence, candidates: r.candidates, lengthSec: Math.round(r.lengthSec * 100) / 100 };
+  return { bpm: r.bpm, firstBeat: r.firstBeat, confidence: r.confidence, candidates: r.candidates, beats: r.beats, choices: r.choices, lengthSec: Math.round(r.lengthSec * 100) / 100 };
 }
 
 /** 채보용 엔벨로프(분석을 안 거친 파일이면 여기서 계산) */
@@ -564,8 +590,9 @@ export async function measureTabAudio({ onStage, signal, seconds = 12, getMediaT
       // 캡처 샘플 위치 → 영상 시각 (직선 맞춤). 캡처 처리 지연은 정확히 알 수 없어 신뢰도를 조금 낮춘다.
       const fit = linfit(marks.map((m) => m[0] / sr), marks.map((m) => m[1]));
       if (fit && Math.abs(fit.a - 1) < 0.05) {
-        const spb = 60 / r.bpm; const mt = fit.b + fit.a * r.firstBeat;
-        out.firstBeat = Math.round((((mt % spb) + spb) % spb) * 1000) / 1000;
+        const toVideo = (c) => { const spb = 60 / c.bpm; const mt = fit.b + fit.a * c.firstBeat; return { ...c, firstBeat: Math.round((((mt % spb) + spb) % spb) * 1000) / 1000 }; };
+        out.firstBeat = toVideo(r).firstBeat;
+        out.beats = r.beats?.map(toVideo); out.choices = r.choices?.map(toVideo) || null;
       }
     }
     onStage?.('done', out);
@@ -739,7 +766,7 @@ export async function scanYouTubeAudio({ player, lengthSec = 0, rate = 2, onStag
     // 캡처 처리 지연(시험에서 일정하게 +25ms 늦음)을 보정
     const env = { data, melodyData, rate: R, t0: -0.025, pitch, kick, snare, hat };
     const a = analyzeEnvelope(env, dur);
-    const out = { bpm: a.bpm, firstBeat: a.firstBeat, confidence: a.confidence, candidates: a.candidates, lengthSec: dur, env, scanRate: actualRate || r };
+    const out = { bpm: a.bpm, firstBeat: a.firstBeat, confidence: a.confidence, candidates: a.candidates, beats: a.beats, choices: a.choices, lengthSec: dur, env, scanRate: actualRate || r };
     onStage?.('done', out);
     return out;
   } finally { stopAll(); try { ctx?.close(); } catch {} }

@@ -12,6 +12,7 @@ import { startGame } from '../engine/game.js';
 import { parseYouTubeId, getVideoInfo } from '../engine/youtube.js';
 import { TapTempo, cachedYouTubeAnalysis, cacheYouTubeAnalysis, packEnv, unpackEnv, analyzeYouTubePython, analyzeYouTubeServer } from '../engine/analyze.js';
 import { getSettings } from '../ui/common.js';
+import { beatPicker } from '../ui/beatpick.js';
 import { qrSvg } from './qr.js';
 import { newRoomCode, parseRoomCode, formatCode, roomLink, isLocalPage, PUBLIC_URL } from './code.js';
 import { loadAdvanced, saveAdvanced } from './net.js';
@@ -303,14 +304,16 @@ function mountLobby(el) {
       const lib = libSongs.find((y) => y.videoId === id && y.packedEnv);
       const cached = cachedYouTubeAnalysis(id) || (lib ? { bpm: lib.bpm, firstBeat: +lib.firstBeat || 0, lengthSec: lib.lengthSec, packed: lib.packedEnv, title: lib.title } : null);
       if (!bpm.value && cached?.bpm) bpm.value = String(Math.round(cached.bpm));
-      const b = Number(bpm.value);
+      let b = Number(bpm.value);
+      let first = cached?.firstBeat || 0;
+      { const m = [cached, ...(cached?.beats || [])].find((x) => x && Math.abs(x.bpm - b) <= 0.5); if (m) { b = m.bpm; first = +m.firstBeat || 0; } } // 반올림해 보여 준 빠르기 대신 정확한 값과 그에 맞는 첫 박
       if (!(b >= 40 && b <= 300)) { err.textContent = '빠르기(BPM)를 40~300 사이로 넣어 주세요. 모르면 노래를 들으며 "두드리기"를 박자에 맞춰 눌러요.'; return; }
       err.textContent = ''; const btn = e.currentTarget; btn.disabled = true;
       let info = { title: '', lengthSec: 0 };
       try { info = await Promise.race([getVideoInfo(id), new Promise((r) => setTimeout(() => r(info), 4000))]) || info; } catch {}
       btn.disabled = false;
       const envSummary = cached?.env ? packEnv(cached.env) : (cached?.packed || null);
-      N.setSong({ type: 'youtube', videoId: id, title: info.title || cached?.title || '유튜브 곡', bpm: b, firstBeat: cached?.firstBeat || 0, lengthSec: cached?.lengthSec || info.lengthSec || 0, envSummary, hardStyle: chartStyle() }, st.difficulty);
+      N.setSong({ type: 'youtube', videoId: id, title: info.title || cached?.title || '유튜브 곡', bpm: b, firstBeat: first, lengthSec: cached?.lengthSec || info.lengthSec || 0, envSummary, hardStyle: chartStyle() }, st.difficulty);
     };
     const hasMel = !!(cur?.envSummary || (cur && cachedYouTubeAnalysis(cur.videoId)?.env));
     // 자동 분석: PC에서 게임실행.bat(로컬 실행기)이 켜져 있을 때. 결과는 곡 목록에도 저장돼요.
@@ -333,9 +336,15 @@ function mountLobby(el) {
       busy = true; autoBtn.disabled = true;
       const stage = (st) => { autoMsg.textContent = st === 'downloading' ? '유튜브 음원을 받아 분석하는 중… (10초~3분)' : st === 'analyzing' ? '멜로디와 박자를 정리하는 중…' : autoMsg.textContent; };
       try {
-        let r = null;
+        let r = null; let pickEl = null;
         if ((getSettings()?.analysisMode || 'browser') === 'python') { try { r = await analyzeYouTubePython(id, { onStage: stage }); } catch (e) { if (e?.code !== 'no-local-yt') throw e; } }
         if (!r) r = await analyzeYouTubeServer(id, { onStage: stage });
+        if (r.choices?.length === 2) { // 빠르기 후보가 둘이면 고른 뒤에 저장
+          autoMsg.textContent = '';
+          const c = await new Promise((res) => { const pk = beatPicker({ choices: r.choices, onPick: res }); autoMsg.after(pk.el); pickEl = pk.el; });
+          pickEl.remove(); r = { ...r, bpm: c.bpm, firstBeat: c.firstBeat };
+          if (parseYouTubeId(url.value.trim()) !== id) { autoMsg.textContent = '링크가 바뀌었어요. 자동 분석을 다시 눌러 주세요.'; return; }
+        }
         cacheYouTubeAnalysis(id, r);
         bpm.value = String(Math.round(r.bpm));
         let title = '';

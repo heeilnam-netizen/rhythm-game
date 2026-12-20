@@ -421,6 +421,9 @@ const HARD_STYLE = {
   2: { halves: 0, chord: 0.8, chordMax: 3 },
   3: { halves: 2, chord: 0.85, chordMax: 3 },
 };
+// 그 자리에서 실제로 소리가 시작되는지: 앞뒤 1초 평균보다 이만큼은 세야 노트를 둠(음높이만 바뀐 자리·옆 칸 소리·복사한 자리의 엉뚱한 노트 막기)
+// 원본 12곡으로 잰 값: 진짜 소리 95% 유지, 소리 없는 자리 73% 제거
+const SOUND_MIN = 1.15;
 const STREAM_THR = { kick: 0.36, snare: 0.36, hat: 0.5, vocal: 0.32 };
 export function roleLanes(keys) {
   const last = keys - 1;
@@ -471,6 +474,9 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
   const pitchMed = (t1, t2) => { const a = Math.max(0, idx(t1)); const b = Math.min(env.pitch.length - 1, idx(t2)); const v = []; for (let i = a; i <= b; i++) if (env.pitch[i] > 0) v.push(env.pitch[i]); return v.length >= Math.max(1, (b - a + 1) * 0.4) ? median(v) : 0; };
   const w = Math.min(0.035, step * 0.45);
   const mel = env.melodyData || env.data;
+  const cum = new Float64Array(env.data.length + 1); for (let i = 0; i < env.data.length; i++) cum[i + 1] = cum[i] + env.data[i];
+  const avg = (t1, t2) => { const a = Math.max(0, idx(t1)); const b = Math.min(env.data.length, idx(t2)); return b > a ? (cum[b] - cum[a]) / (b - a) : 0; };
+  const sounds = (t) => peak(env.data, t, w) >= SOUND_MIN * avg(t - 1, t + 1) && avg(t - 1, t + 1) > 0;
   const tempo = bpm * beatScale; // 1분당 '채보 박' 수
   const perBar = Math.max(1, Math.round(cfg.perBar * (tempo > 165 ? 0.75 : tempo < 90 ? 1.25 : 1) * (difficulty === 'expert' && tempo > 165 ? 4 / 3 : 1)));
 
@@ -482,7 +488,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
     const t = firstBeat + k * step;
     const pb = pitchMed(t - 0.09, t - 0.02); const pa = pitchMed(t + 0.02, t + 0.09);
     const change = pa > 0 ? (pb > 0 ? Math.min(1, Math.abs(pa - pb) / 0.07) : 1) : 0;
-    const x = { k, t, inM: inMusic(musicSpans, t), kick: peak(env.kick, t, w), snare: peak(env.snare, t, w), hat: env.hat ? peak(env.hat, t, w) : 0, melR: peak(mel, t, w), pitch: pa, change };
+    const x = { k, t, inM: inMusic(musicSpans, t), on: sounds(t), kick: peak(env.kick, t, w), snare: peak(env.snare, t, w), hat: env.hat ? peak(env.hat, t, w) : 0, melR: peak(mel, t, w), pitch: pa, change };
     sub.set(k, x); all.push(x);
   }
   if (!all.length) return finalizeChart({ bpm, firstBeat, keys, difficulty: label, notes: [], lengthSec });
@@ -503,9 +509,10 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
   const weight = { kick: 0.95, snare: 0.9, vocal: cfg.vocalW, hat: 0.5 };
   for (let bi = bk0; bi <= bk1; bi++) {
     const x = sub.get(bi * 4); if (!x) continue;
+    // 소리가 없는 박은 후보(ev)를 비워 둠. 지문(f)은 반복 찾기에 필요해서 남김
     const near = [sub.get(bi * 4 - 1), x, sub.get(bi * 4 + 1)].filter(Boolean);
     const b = { bi, t: x.t, inM: x.inM, pitch: x.pitch || pitchMed(x.t, x.t + unit * 0.5), ev: [] };
-    for (const ty of types) {
+    if (x.on) for (const ty of types) {
       const v = Math.max(x[ty], ...near.map((y) => y[ty] * 0.8));
       if (v < STREAM_THR[ty]) continue;
       b.ev.push({ type: ty, str: v, score: v * weight[ty] + rng() * 0.01 });
@@ -520,7 +527,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
   // 반박(8분) 자리: 실제 소리가 꽤 셀 때만 후보 (어려움 1·3 방식)
   const halves = new Map();
   if (cfg.halves) for (let bi = bk0; bi <= bk1; bi++) {
-    const x = sub.get(bi * 4 + 2); if (!x || !x.inM) continue;
+    const x = sub.get(bi * 4 + 2); if (!x || !x.inM || !x.on) continue;
     const near = [sub.get(bi * 4 + 1), x, sub.get(bi * 4 + 3)].filter(Boolean);
     const hb = { bi: bi + 0.5, t: x.t, inM: true, pitch: x.pitch || pitchMed(x.t, x.t + unit * 0.3), ev: [] };
     for (const ty of types) {
@@ -574,6 +581,7 @@ function buildStreamChart({ bpm, firstBeat, lengthSec, difficulty, label = diffi
   const place = (bi, lane, len, src) => {
     const t = firstBeat + bi * unit; const endTime = len ? t + len * unit : 0;
     if (!inMusic(musicSpans, t) || t > endT || (endTime && endTime > endT)) return false;
+    if (!sub.get(Math.round(bi * 4))?.on) return false; // 앞 구간을 복사해 올 때도 여기서 소리가 나야 함
     if (!placer.ok(lane, t)) return false;
     placer.commit(lane, t, endTime, unit);
     notes.push({ beat: bi * beatScale, lane, len: len * beatScale, src });
