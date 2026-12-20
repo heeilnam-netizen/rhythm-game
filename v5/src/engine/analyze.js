@@ -421,7 +421,7 @@ function localApiBase() {
 }
 
 /** 로컬 런처(/__yt_audio)가 있을 때 유튜브 오디오를 직접 받아 멜로디·박자 분석 */
-export async function analyzeYouTubeServer(videoId, { onStage, signal } = {}) {
+export async function analyzeYouTubeServer(videoId, { onStage, signal, keepAudio = false } = {}) {
   if (!/^https?:$/.test(location.protocol)) {
     throw codeErr('no-local-yt', '로컬 실행기에서만 직접 다운로드 분석이 돼요.');
   }
@@ -442,11 +442,12 @@ export async function analyzeYouTubeServer(videoId, { onStage, signal } = {}) {
   onStage?.('analyzing');
   const buf = await res.arrayBuffer();
   if (signal?.aborted) throw codeErr('aborted', '취소했어요.');
+  const audioBuf = keepAudio ? buf.slice(0) : null; // 비교 화면에서 노래를 들려줄 때만
   const { mono, sr } = await decodeBufferToMono(buf, { signal });
   if (signal?.aborted) throw codeErr('aborted', '취소했어요.');
   await new Promise((r) => setTimeout(r, 0));
   const r = analyzeSamples(mono, sr);
-  const out = { bpm: r.bpm, firstBeat: r.firstBeat, confidence: r.confidence, candidates: r.candidates, beats: r.beats, choices: r.choices, lengthSec: Math.round(r.lengthSec * 100) / 100, env: r.env, scanRate: 0, mode: 'browser' };
+  const out = { bpm: r.bpm, firstBeat: r.firstBeat, confidence: r.confidence, candidates: r.candidates, beats: r.beats, choices: r.choices, lengthSec: Math.round(r.lengthSec * 100) / 100, env: r.env, scanRate: 0, mode: 'browser', ...(audioBuf ? { audioBuf } : {}) };
   onStage?.('done', out);
   return out;
 }

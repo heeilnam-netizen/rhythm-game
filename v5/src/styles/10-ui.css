@@ -494,3 +494,19 @@ body.shell-off #shellHeader,body.shell-off #shellTabs{display:none}
 /* 관리자: 난이도 자세히 */
 .ui-diffcfg{margin:8px 0;padding:10px 12px;background:rgba(6,5,26,.35)}
 .ui-diffcfg-row{padding:8px 0}
+/* A·B·C 악보 비교 */
+.ui-cmp{display:flex;flex-direction:column;gap:12px}
+.ui-cmp .ui-hint{margin:0}
+.ui-cmp-cols{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));gap:10px}
+.ui-cmp-col{display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:16px;border:2px solid rgba(255,255,255,.14);text-align:center;min-width:0}
+.ui-cmp-col.on{border-color:#ff4fa3;background:rgba(255,79,163,.12)}
+.ui-cmp-head{display:flex;align-items:baseline;justify-content:center;gap:6px;min-height:40px;border:0;background:none;color:var(--text);cursor:pointer;font:inherit}
+.ui-cmp-head b{font-size:1.5rem}.ui-cmp-head span{white-space:nowrap}
+@media (max-width:520px){.ui-cmp-head span{display:none}.ui-cmp-cols{gap:6px}.ui-cmp-col{padding:4px}}
+.ui-cmp-cv{display:block;width:100%;height:min(42vh,340px);border-radius:10px;background:#0b0924;cursor:pointer}
+.ui-cmp-col small{color:var(--text-mute);word-break:keep-all}
+.ui-cmp-col .btn{padding-left:4px;padding-right:4px}
+.ui-cmp-ctl{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.ui-cmp-bar{flex:1 1 140px;min-width:0}
+.ui-cmp-time{font-variant-numeric:tabular-nums;color:var(--text-mute)}
+.ui-cmp-opts{display:flex;flex-wrap:wrap;gap:10px;padding-bottom:12px}
