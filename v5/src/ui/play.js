@@ -7,6 +7,8 @@ import * as Game from '../engine/game.js';
 import * as Rewards from '../data/rewards.js';
 import { Profiles, profile, getSettings, newPlayId } from './common.js';
 import { icon } from './icons.js';
+import * as Scores from '../online/scores.js';
+import { rankConfig } from '../engine/chartconfig.js';
 
 let active = null; // 진행 중인 플레이 {ctrl, profileId}
 export const isPlaying = () => !!active;
@@ -25,7 +27,7 @@ export const playScreen = {
   },
   mount(el, params = {}) {
     const p = profile();
-    const { song, difficulty = 'normal' } = params;
+    const { song, difficulty = 'normal', practice = null } = params;
     if (!p || !song) { go(p ? 'songs' : 'profiles', {}, { replace: true }); return; }
     const playId = newPlayId();
     const me = { ctrl: null, profileId: p.id, done: false, playId };
@@ -38,15 +40,17 @@ export const playScreen = {
       if (me.finished || me.leaving) return;
       me.done = true; me.finished = true;
       const r = { ...result, playId: result?.playId || playId };
+      // 순위 점수(난이도·건반·기기 배율): 내 기록도 같은 기준으로
+      try { r.dev = Scores.deviceKind(); r.wscore = Math.round((+r.score || 0) * Scores.scoreFactor({ diff: r.difficulty, keys: r.keys, dev: r.dev }, rankConfig().w)); } catch {}
       let reward = null;
       try {
         // 시작할 때의 아이디로 되돌려 놓고 지급(만약을 위한 안전장치)
         const now = Profiles.current();
         if (now && now.id !== me.profileId && Profiles.list().some((x) => x.id === me.profileId)) Profiles.select(me.profileId);
-        reward = Rewards.grantRewards?.(r, { mode: 'solo' }) || null;
+        if (!r.practice) reward = Rewards.grantRewards?.(r, { mode: 'solo' }) || null; // 연습은 기록·보상 없음
       } catch (e) { console.error('[ui] grantRewards', e); }
       if (active === me) active = null;
-      go('result', { result: r, reward, song, difficulty, from: params.from }, { replace: true });
+      go('result', { result: r, reward, song, difficulty, from: params.from, practice }, { replace: true });
     };
     const quit = () => {
       if (me.leaving || me.finished) return; // 사용자가 이미 다른 곳으로 가는 중
@@ -57,7 +61,7 @@ export const playScreen = {
 
     try {
       me.ctrl = Game.startGame(root, {
-        song, difficulty,
+        song, difficulty, practice,
         settings: { ...getSettings(p) },
         avatar: { character: p.character, equip: p.equip || {}, adjust: p.adjust || {} },
         playId,

@@ -590,7 +590,8 @@ function mountResult(el) {
       won ? h('span', { class: 'on-crown', 'aria-label': '승리' }, '👑') : null,
       multi ? h('span', { class: 'on-badge on-res-place' }, N.placement(lr, slot) + '등') : null, ava,
       h('p', { class: 'on-pname' }, p.name, slot === mine ? h('span', { class: 'on-dim on-small' }, ' (나)') : null),
-      h('p', { class: 'on-res-score' }, r ? fmtScore(r.score) : '-'),
+      h('p', { class: 'on-res-score' }, r ? fmtScore(N.weightedOf(lr, slot)) : '-'),
+      r ? h('p', { class: 'on-dim on-small' }, `원점수 ${fmtScore(r.score)}` + (r.keys ? ` · ${r.keys}건반` : '') + (r.dev ? ' · ' + ({ pc: 'PC', tablet: '태블릿', phone: '휴대폰' }[r.dev]) : '')) : null,
       h('dl', { class: 'on-res-dl' }, h('dt', null, '정확도'), h('dd', null, r ? r.accuracy.toFixed(1) + '%' : '-'), h('dt', null, '최대 콤보'), h('dd', null, r ? String(r.maxCombo) : '-'), h('dt', null, '등급'), h('dd', null, r ? r.rank : '-')),
       f ? h('span', { class: 'on-badge on-badge-warn' }, '기권') : null);
     avatars.push(avatarIn(ava, p, 'result'));
@@ -618,7 +619,7 @@ function mountResult(el) {
   const leave = h('button', { class: 'btn btn-ghost btn-lg on-leave2', onclick: async () => { if (!S.active || await confirmDialog('방에서 나갈까요?', { ok: '나가기' })) { N.leaveRoom(); nav('online'); } } }, '나가기');
   const chat = S.active ? chatBox({ quick: true, compact: true }) : null;
   el.append(h('div', { class: 'on-wrap on-result on-result-' + res },
-    h('header', { class: 'on-res-head' }, h('h1', { class: 'on-h1 on-res-title' }, title), sub ? h('p', { class: 'on-dim' }, sub) : null, h('p', { class: 'on-dim on-small' }, songTitle(lr.song) + ' · ' + (DIFF[lr.difficulty] || ''))),
+    h('header', { class: 'on-res-head' }, h('h1', { class: 'on-h1 on-res-title' }, title), sub ? h('p', { class: 'on-dim' }, sub) : null, h('p', { class: 'on-dim on-small' }, songTitle(lr.song) + ' · ' + (DIFF[lr.difficulty] || '')), h('p', { class: 'on-dim on-small' }, '승패는 건반 수·기기 배율을 곱한 순위 점수로 정해요.')),
     multi ? h('div', { class: 'on-res-grid on-res-multi' }, [...all].sort((a, b) => N.placement(lr, a) - N.placement(lr, b)).map(side)) : h('div', { class: 'on-res-grid' }, side(mine), h('div', { class: 'on-vs' }, 'VS'), side(other)),
     rewardBox,
     h('div', { class: 'on-res-actions' }, again, leave), status,

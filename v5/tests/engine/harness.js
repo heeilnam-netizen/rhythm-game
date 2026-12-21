@@ -30,7 +30,7 @@ H.start = (extra = {}) => {
     playId: 'test-' + Date.now(),
     onJudge: (ev) => H.events.push(ev), onState: (s) => H.states.push(s), onFinish: (r) => H.results.push(r), onQuit: () => H.quits++,
     autoPause: extra.autoPause ?? true, online: extra.online, allowPause: extra.allowPause, holdStart: extra.holdStart,
-    startAtEpochMs: extra.startAtEpochMs, clockOffsetMs: extra.clockOffsetMs,
+    startAtEpochMs: extra.startAtEpochMs, clockOffsetMs: extra.clockOffsetMs, practice: extra.practice,
     sideSlot: q.get('slot') ? (s) => { s.innerHTML = '<div style="padding:8px;border:1px solid #fff3;border-radius:10px">상대: 테스트<br>점수 123,456</div>'; } : undefined,
     debugHook: (g) => { H.game = g; },
   });

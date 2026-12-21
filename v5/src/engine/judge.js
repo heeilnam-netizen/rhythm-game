@@ -56,8 +56,9 @@ export function rankFor(score, cleared) {
  * 판정마다 onJudge({judge, deltaMs, lane, ...}) 호출.
  */
 export class Judge {
-  constructor(notes, { onJudge, difficulty } = {}) {
+  constructor(notes, { onJudge, difficulty, noFail } = {}) {
     this.win = winFor(difficulty || 'hard');
+    this.noFail = !!noFail; // 연습 모드: 게이지가 0이 돼도 계속
     this.notes = notes.map((n, i) => ({ i, time: n.time, end: n.end && n.end > n.time ? n.end : 0, lane: n.lane,
       head: null, tail: null, holding: false }));
     this.notes.sort((a, b) => a.time - b.time || a.lane - b.lane);
@@ -102,7 +103,7 @@ export class Judge {
       }
     }
     if (this.failed) this.gauge = g0; // 게임 오버 뒤에는 게이지 고정
-    if (this.gauge <= 0 && !this.failed) this.failed = true;
+    if (this.gauge <= 0 && !this.failed && !this.noFail) this.failed = true;
     const ev = { failed: this.failed, judge: kind, deltaMs: deltaSec == null ? null : Math.round(deltaSec * 1000), lane, combo: this.combo,
       score: this.score, gauge: Math.round(this.gauge * 10) / 10, accuracy: Math.round(this.accuracy * 10) / 10, t, ...extra };
     this.onJudge(ev);

@@ -21,7 +21,7 @@ export function installFakeYT() {
       }, 30);
       this.timer = setInterval(() => this._tick(), cfg.interval);
     }
-    _now() { return this.playing ? this.base + (performance.now() - this.t0) / 1000 : this.base; }
+    _now() { return this.playing ? this.base + ((performance.now() - this.t0) / 1000) * (this.ad ? 1 : this.rate || 1) : this.base; }
     _set(s) { if (this.state === s) return; this.state = s; this.box.querySelector('.fake-yt-st').textContent = 'state ' + s + (this.ad ? ' (ad)' : ''); this.events.onStateChange?.({ target: this, data: s }); }
     _play(user) {
       if (this.cfg.errorCode) return;
@@ -45,6 +45,9 @@ export function installFakeYT() {
     getDuration() { return this.ad ? 15 : this.cfg.duration; }
     getVideoData() { return { video_id: this.ad && this.cfg.adMode === 'otherId' ? 'ADVIDEO0001' : this.videoId, title: this.ad ? 'AD' : 'Fake Song', author: 'Tester' }; }
     setVolume(v) { this.vol = v; } mute() {} unMute() {}
+    // 재생 속도(?ratefail=1 이면 속도 바꾸기를 거부하는 영상처럼)
+    setPlaybackRate(r) { if (new URLSearchParams(location.search).get('ratefail')) return; this.base = this._now(); this.t0 = performance.now(); this.rate = r; }
+    getPlaybackRate() { return this.rate || 1; }
     getIframe() { return this.box; }
     destroy() { clearInterval(this.timer); this.box.remove(); }
     // 시험 도구용: 사용자가 플레이어에서 직접 멈춤/재생

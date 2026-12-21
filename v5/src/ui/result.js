@@ -2,7 +2,7 @@
 import { h } from '../core/dom.js';
 import { go, toast } from '../core/router.js';
 import * as CharComp from '../char/components.js';
-import { profile, avatar, fmtNum, diffLabel } from './common.js';
+import { profile, avatar, fmtNum, fmtClock, diffLabel, getSettings, saveSettings } from './common.js';
 import { icon } from './icons.js';
 import * as Scores from '../online/scores.js';
 import { getYtAdjust, setYtAdjust, suggestAdjust } from '../engine/ytadjust.js';
@@ -62,35 +62,64 @@ function moodOf(r) {
   return 'basic';
 }
 
-// 유튜브 곡: 계속 늦게/일찍 쳤으면 이 곡만 박자를 맞춰 줌(휴대폰에는 [ ] 키가 없어서 여기서)
+// 박자 분석: 빠름·느림 개수 + 평균 어긋남. 계속 늦게/일찍 쳤으면 맞추기
+// 유튜브 곡은 그 곡만(곡마다 영상 박자가 달라서), 나머지는 이 아이디의 소리 맞추기 값(모든 곡)
+const OFFSET_LIMIT = 300;
+const roundOffset = (v) => Math.max(-OFFSET_LIMIT, Math.min(OFFSET_LIMIT, Math.round((+v || 0) / 5) * 5)) || 0;
 function timingBox(r, song) {
-  const id = song?.type === 'youtube' ? song.videoId : null; if (!id || !r.timing) return null;
+  const fs = r.fastSlow; const tm = r.timing;
+  if (!tm && !(fs && fs.n)) return null;
   const box = h('div', { class: 'ui-res-timing' });
-  const start = getYtAdjust(id); const m = r.timing.median;
-  const label = (v) => (v ? `${Math.abs(v)}ms ${v > 0 ? '일찍' : '늦게'}` : '그대로');
+  const ytId = song?.type === 'youtube' ? song.videoId : null;
+  const canAdjust = !!tm && !(r.practice && r.practice.rate !== 1); // 느리게 친 연습은 박자 맞추기에 안 씀
+  const m = tm?.median || 0;
+  const start = ytId ? getYtAdjust(ytId) : (getSettings().audioOffsetMs || 0);
+  const fsBar = () => {
+    if (!fs || !(fs.fast + fs.slow)) return null;
+    const tot = fs.fast + fs.slow; const fp = Math.round((fs.fast / tot) * 100);
+    return h('div', { class: 'ui-fs' },
+      h('span', { class: 'ui-fs-l' }, '빠름 ', h('b', null, fmtNum(fs.fast))),
+      h('span', { class: 'ui-fs-bar', role: 'img', 'aria-label': `빠름 ${fs.fast}개, 느림 ${fs.slow}개` }, h('i', { class: 'ui-fs-fast', style: { width: fp + '%' } }), h('i', { class: 'ui-fs-slow', style: { width: (100 - fp) + '%' } })),
+      h('span', { class: 'ui-fs-r' }, h('b', null, fmtNum(fs.slow)), ' 느림'));
+  };
   const draw = (applied) => {
-    const cur = getYtAdjust(id); const next = suggestAdjust(start, r.timing);
+    const cur = ytId ? getYtAdjust(ytId) : (getSettings().audioOffsetMs || 0);
+    const next = ytId ? suggestAdjust(start, tm) : roundOffset(start + m);
+    const set = (v) => { if (ytId) setYtAdjust(ytId, v); else saveSettings({ audioOffsetMs: roundOffset(v) }); draw(true); };
+    const what = ytId ? '이 곡' : '모든 곡(이 아이디)';
     const btns = [];
-    if (!applied && Math.abs(m) >= 15 && next !== cur) btns.push(h('button', { type: 'button', class: 'btn btn-sm btn-primary', onclick: () => { setYtAdjust(id, next); draw(true); } }, '이 곡 박자 맞추기'));
-    if (cur) btns.push(h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => { setYtAdjust(id, 0); draw(true); } }, '처음 박자로'));
+    if (canAdjust && !applied && Math.abs(m) >= 15 && next !== cur) btns.push(h('button', { type: 'button', class: 'btn btn-sm btn-primary', onclick: () => set(next) }, ytId ? '이 곡 박자 맞추기' : '박자 맞추기(모든 곡)'));
+    if (applied && cur !== start) btns.push(h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => set(start) }, '되돌리기'));
+    else if (ytId && cur && !applied) btns.push(h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => set(0) }, '처음 박자로'));
+    const msg = applied ? `${what}에 저장했어요. 다음 판부터 적용돼요.`
+      : !tm ? '친 노트가 적어서 평균은 아직 몰라요. 빠름·느림만 참고하세요.'
+      : Math.abs(m) >= 15 ? `평균 ${Math.abs(m)}ms ${m > 0 ? '늦게' : '일찍'} 쳤어요.` + (canAdjust ? ' 박자가 안 맞게 느껴졌다면 맞춰 보세요.' : '')
+      : `박자를 잘 맞춰 쳤어요. (평균 ${Math.abs(m)}ms 차이)`;
     box.replaceChildren(...[
-      h('p', null, applied ? `저장했어요. 다음 판부터 노트가 원래보다 ${cur ? label(cur) + ' 와요.' : '처음 박자대로 와요.'}`
-        : Math.abs(m) >= 15 ? `평균 ${Math.abs(m)}ms ${m > 0 ? '늦게' : '일찍'} 쳤어요. 박자가 안 맞게 느껴졌다면 맞춰 보세요.` : `박자를 잘 맞춰 쳤어요. (평균 ${Math.abs(m)}ms 차이)`),
-      !applied && cur ? h('small', { class: 'ui-dim' }, `지금 이 곡은 노트가 원래보다 ${label(cur)} 오게 맞춰져 있어요.`) : null,
+      h('p', { class: 'ui-res-timing-h' }, h('b', null, '박자 분석'), ' ', msg),
+      fsBar(),
+      fs && (fs.fast + fs.slow) ? h('small', { class: 'ui-dim' }, 'PERFECT 가 아닌 노트 중 일찍 친 것과 늦게 친 것이에요.') : null,
       btns.length ? h('div', { class: 'ui-btn-row' }, btns) : null].filter(Boolean));
   };
   draw(false);
   return box;
 }
 
+// 연습 결과: 점수·순위·보상 없이 판정과 박자만. 같은 구간 다시 / 다음 구간
+function practiceInfo(pr) {
+  const sp = pr.rate < 1 ? ` · 빠르기 ${Math.round(pr.rate * 100)}%` : '';
+  return `구간 ${fmtClock(pr.from)} ~ ${pr.to ? fmtClock(pr.to) : '끝'}${sp}`;
+}
+
 export const resultScreen = {
   tab: 'play',
   mount(el, params = {}) {
     const { result: r, reward, song, difficulty, from } = params;
+    const pr = r?.practice || null;
     const p = profile();
     if (!r || !p) { go('home', {}, { replace: true }); return; }
-    const [title, sub] = headline(r);
-    const rank = r.rank || 'F';
+    const [title, sub] = pr ? ['연습 끝!', practiceInfo(pr) + ' · 점수와 별은 남지 않아요.'] : headline(r);
+    const rank = pr ? '연습' : (r.rank || 'F');
     const counts = r.counts || {};
     const factor = Scores.parseBoard(Scores.boardKey(r)) ? Math.round(Scores.scoreFactor({ diff: r.difficulty || difficulty, keys: r.keys, dev: Scores.deviceKind() }, rankConfig().w) * 1000) / 1000 : null;
     const avBox = h('div', { class: 'ui-res-av' });
@@ -105,26 +134,27 @@ export const resultScreen = {
       h('div', { class: 'ui-res-grid' },
         h('section', { class: 'card ui-res-main' },
           h('div', { class: 'ui-res-top' },
-            h('div', { class: 'ui-res-rank ui-rank-' + rank, 'aria-label': `랭크 ${rank}` }, rank),
+            h('div', { class: 'ui-res-rank ' + (pr ? 'ui-res-rank-pr' : 'ui-rank-' + rank), 'aria-label': pr ? '연습' : `랭크 ${rank}` }, rank),
             h('div', { class: 'ui-res-head' },
               h('p', { class: 'ui-res-song' }, r.title || song?.title || '', h('span', { class: 'ui-chip' }, diffLabel(difficulty || r.difficulty))),
               h('h1', { class: 'ui-res-title' }, title),
               h('p', { class: 'ui-dim' }, sub))),
           h('div', { class: 'ui-res-nums' },
-            h('div', null, h('small', null, r.cleared ? '점수' : '점수 (클리어해야 인정)'), h('b', null, r.cleared ? fmtNum(r.score) : '—'), r.cleared && factor ? h('small', { class: 'ui-res-w' }, `순위 점수 ${fmtNum(Math.round(r.score * factor))} (${bonusText(factor)})`) : null),
+            pr ? null : h('div', null, h('small', null, r.cleared ? '점수' : '점수 (클리어해야 인정)'), h('b', null, r.cleared ? fmtNum(r.score) : '—'), r.cleared && factor ? h('small', { class: 'ui-res-w' }, `순위 점수 ${fmtNum(Math.round(r.score * factor))} (${bonusText(factor)})`) : null),
             h('div', null, h('small', null, '정확도'), h('b', null, (Math.round((r.accuracy ?? 0) * 10) / 10) + '%')),
             h('div', null, h('small', null, '최대 콤보'), h('b', null, fmtNum(r.maxCombo)))),
           h('div', { class: 'ui-res-judges' }, JUDGES.map(([k, label]) =>
             h('div', { class: 'ui-judge ui-judge-' + k }, h('span', null, label), h('b', null, fmtNum(counts[k] || 0))))),
           extra.length ? h('p', { class: 'ui-res-extra' }, extra.map(([l, n]) => h('span', null, l + ' ', h('b', null, fmtNum(n)), '개'))) : null,
           timingBox(r, song)),
-        h('section', { class: 'card ui-res-side' }, avBox, rewardBox),
-        lbBox),
+        h('section', { class: 'card ui-res-side' }, avBox, pr ? null : rewardBox),
+        pr ? null : lbBox),
       h('div', { class: 'ui-sticky-cta ui-res-actions' },
         h('button', { type: 'button', class: 'btn btn-ghost btn-lg', id: 'resList', onclick: () => go(from === 'mysong' ? 'mysong' : 'songs', {}, { replace: true }) }, icon('list'), from === 'mysong' ? '내 노래' : '곡 고르기'),
-        h('button', { type: 'button', class: 'btn btn-primary btn-lg', id: 'resRetry', onclick: () => go('play', { song, difficulty, from }, { replace: true }) }, icon('retry'), '다시 하기'))));
+        pr && pr.to ? h('button', { type: 'button', class: 'btn btn-ghost btn-lg', id: 'resNext', onclick: () => go('play', { song, difficulty, from, practice: { ...pr, from: pr.to, to: pr.to + (pr.to - pr.from) } }, { replace: true }) }, icon('next'), '다음 구간') : null,
+        h('button', { type: 'button', class: 'btn btn-primary btn-lg', id: 'resRetry', onclick: () => go('play', { song, difficulty, from, practice: pr }, { replace: true }) }, icon('retry'), pr ? '이 구간 다시' : '다시 하기'))));
 
-    scoreBoard(lbBox, r, p);
+    if (!pr) scoreBoard(lbBox, r, p);
     const av = avatar(avBox, { profile: p, view: 'result' });
     try { av.setMood?.(moodOf(r)); } catch {}
     try {

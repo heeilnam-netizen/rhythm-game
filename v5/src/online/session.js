@@ -3,7 +3,8 @@
 import { createTransport } from './net.js';
 import { randomId } from './code.js';
 import { CHARACTERS, ITEMS } from '../char/catalog.js';
-import { cleanDiffAll, diffConfig } from '../engine/chartconfig.js';
+import { cleanDiffAll, diffConfig, rankConfig } from '../engine/chartconfig.js';
+import { scoreFactor, deviceKind } from './scores.js';
 
 export const PROTO_V = 1;
 export const HB_MS = 2000, UNSTABLE_MS = 6000, GONE_MS = 15000;
@@ -30,7 +31,8 @@ export function cleanPlayer(p = {}) {
 }
 function cleanResult(r) {
   if (!r || typeof r !== 'object') return null;
-  return { score: Math.round(num(r.score, 0, 1000000)), accuracy: num(r.accuracy, 0, 100), maxCombo: Math.round(num(r.maxCombo, 0, 99999)), rank: str(r.rank, 2) || '-', cleared: !!r.cleared, quit: !!r.quit, totalNotes: Math.round(num(r.totalNotes, 0, 99999)) };
+  return { score: Math.round(num(r.score, 0, 1000000)), accuracy: num(r.accuracy, 0, 100), maxCombo: Math.round(num(r.maxCombo, 0, 99999)), rank: str(r.rank, 2) || '-', cleared: !!r.cleared, quit: !!r.quit, totalNotes: Math.round(num(r.totalNotes, 0, 99999)),
+    ...(r.keys === 5 || r.keys === 7 ? { keys: r.keys } : {}), ...(['pc', 'tablet', 'phone'].includes(r.dev) ? { dev: r.dev } : {}) };
 }
 function cleanSong(s) {
   if (!s || typeof s !== 'object') return null;
@@ -450,7 +452,7 @@ export function sendLive(state, force) {
 /** 내 판이 끝남(결과 또는 기권) */
 export function finishMine(result, quit) {
   if (!S.st) return;
-  const r = cleanResult(result);
+  const r = cleanResult(result && { ...result, dev: deviceKind() });
   S.myFinal = { round: S.st.round, r, quit: !!quit, raw: result };
   if (r) sendLive({ ...r, combo: 0, gauge: 0, mood: 'basic', phase: 'ended', finished: true }, true);
   if (S.isHost) recordFinal('host', r, quit ? 'quit' : null);
@@ -476,7 +478,12 @@ export function localResultWithoutHost() {
   persist(); return S.lastResult;
 }
 /** 순위용 값: 기권은 -1 */
-function val(lr, k) { return lr.forfeit?.[k] ? -1 : (lr.results?.[k]?.score ?? 0); }
+function val(lr, k) { return lr.forfeit?.[k] ? -1 : weightedOf(lr, k); }
+/** 대결 점수 = 원점수 × 건반·기기 배율(난이도는 모두 같음). 곡별 순위와 같은 기준 */
+export function weightedOf(lr, k) {
+  const r = lr.results?.[k]; if (!r) return 0;
+  try { return Math.round((r.score || 0) * scoreFactor({ diff: lr.difficulty, keys: r.keys, dev: r.dev }, rankConfig().w)); } catch { return r.score || 0; }
+}
 /** 이번 판에 나온 자리들 */
 export function resultSlots(lr) { return lr.slots?.length ? lr.slots : ['host', 'guest']; }
 /** 등수(1부터, 같은 점수는 같은 등수) */

@@ -84,14 +84,18 @@ export class SoundBus {
 
 /** 합성 곡 예약 재생기: song 시각 t 의 이벤트를 ctx 시각 startCtx+t 에 예약 */
 export class SynthPlayer {
-  constructor(bus, events) { this.bus = bus; this.events = events; this.idx = 0; this.startCtx = 0; }
-  start(startCtx) { this.startCtx = startCtx; this.idx = 0; }
+  constructor(bus, events) { this.bus = bus; this.events = events; this.idx = 0; this.startCtx = 0; this.from = 0; this.rate = 1; }
+  /** from: 곡의 몇 초부터, rate: 재생 속도(연습 모드) */
+  start(startCtx, from = 0, rate = 1) {
+    this.startCtx = startCtx; this.from = from; this.rate = rate || 1; this.idx = 0;
+    while (this.idx < this.events.length && this.events[this.idx].t < from - 0.001) this.idx++;
+  }
   pump(lookahead = 0.3) {
     const ctx = this.bus.ctx; if (ctx.state !== 'running') return;
-    const until = ctx.currentTime + lookahead - this.startCtx;
+    const until = this.from + (ctx.currentTime + lookahead - this.startCtx) * this.rate;
     const ev = this.events;
     while (this.idx < ev.length && ev[this.idx].t < until) {
-      const e = ev[this.idx++]; const at = this.startCtx + e.t;
+      const e = ev[this.idx++]; const at = this.startCtx + (e.t - this.from) / this.rate;
       if (at < ctx.currentTime - 0.05) continue; // 이미 지난 것(일시정지 직후 등)은 건너뜀
       this.bus.event(e, Math.max(at, ctx.currentTime));
     }

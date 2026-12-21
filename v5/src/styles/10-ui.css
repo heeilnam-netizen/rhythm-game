@@ -519,3 +519,18 @@ body.shell-off #shellHeader,body.shell-off #shellTabs{display:none}
 .ui-lb-who{display:flex;flex-direction:column;gap:2px;min-width:0}
 .ui-res-nums .ui-res-w{color:#ffd166;text-align:center}
 @media (max-height:520px){.ui-opt-diff .ui-seg-sub{display:block}}
+/* 박자 분석(빠름·느림) */
+.ui-res-timing-h b{color:#7fe9ff;margin-right:4px}
+.ui-fs{display:flex;align-items:center;gap:8px;margin:4px 0 6px;font-size:.85rem}
+.ui-fs b{color:#fff}
+.ui-fs-bar{flex:1;display:flex;height:10px;border-radius:6px;overflow:hidden;background:rgba(255,255,255,.08)}
+.ui-fs-fast{background:#38bdf8}.ui-fs-slow{background:#fb7185}
+.ui-fs-l,.ui-fs-r{white-space:nowrap}
+/* 연습 */
+.ui-res-rank-pr{font-size:1.25rem!important;background:linear-gradient(135deg,#38bdf8,#8f5bff)!important;color:#fff}
+.ui-practice .ui-opt{margin-top:8px}
+.ui-pr-pos{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.ui-pr-range{width:100%;accent-color:#ff4fa3}
+/* 연습 결과: 버튼 3개를 좁은 화면에 맞춤 */
+.ui-res-actions:has(#resNext) .btn{min-width:0;white-space:nowrap}
+@media (max-width:520px){.ui-res-actions:has(#resNext){gap:6px}.ui-res-actions:has(#resNext) .btn{padding-inline:8px;font-size:.9rem;gap:4px}.ui-res-actions:has(#resNext) .btn svg{display:none}}

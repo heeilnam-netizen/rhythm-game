@@ -44,7 +44,28 @@ export function playOptions({ withDiff = true, onChange } = {}) {
 }
 
 // 시작 확인 창: 여기서 바로 난이도·건반·속도를 바꾸고 시작(요구: 곡 고르기에서 난이도 바꿔 시작)
-export function confirmStart({ title, onStart, onClose }) {
+// 연습 설정 창: 속도·시작 위치·구간 길이. 고르면 onStart({from, to, rate})
+export function practiceDialog({ title, lengthSec = 0, onStart }) {
+  const len = Math.max(30, Math.round(+lengthSec || 0) || 300);
+  let rate = pref('prRate', 0.75); let span = pref('prSpan', 30); let from = 0;
+  const posTxt = h('b', null, fmtClock(0));
+  const range = h('input', { type: 'range', min: 0, max: Math.max(0, len - 5), step: 1, value: 0, class: 'ui-pr-range', 'aria-label': '시작 위치' });
+  const updPos = () => { from = +range.value; posTxt.textContent = fmtClock(from) + (span ? ' ~ ' + fmtClock(Math.min(len, from + span)) : ' ~ 끝'); };
+  range.addEventListener('input', updPos);
+  const body = h('div', { class: 'ui-confirm ui-practice' },
+    h('p', { class: 'ui-hint' }, '고른 구간만 쳐요. 게임 오버가 없고, 점수·별·순위에는 남지 않아요.'),
+    h('div', { class: 'ui-opt' }, h('span', { class: 'ui-opt-label' }, icon('speed'), '빠르기'),
+      seg({ label: '빠르기', value: rate, options: [{ value: 1, label: '보통' }, { value: 0.75, label: '느리게', sub: '75%' }, { value: 0.5, label: '아주 느리게', sub: '50%' }], onChange: (v) => { rate = v; setPref('prRate', v); } })),
+    h('div', { class: 'ui-opt' }, h('span', { class: 'ui-opt-label' }, icon('clock'), '구간 길이'),
+      seg({ label: '구간 길이', value: span, options: [{ value: 15, label: '15초' }, { value: 30, label: '30초' }, { value: 60, label: '1분' }, { value: 0, label: '끝까지' }], onChange: (v) => { span = v; setPref('prSpan', v); updPos(); } })),
+    h('div', { class: 'ui-pr-pos' }, h('span', { class: 'ui-opt-label' }, icon('play'), '시작 위치 ', posTxt), range,
+      h('small', { class: 'ui-dim' }, lengthSec ? `곡 길이 ${fmtClock(len)}` : '곡 길이를 몰라서 5분까지 보여요.')));
+  updPos();
+  modal({ title: '연습: ' + (title || ''), body, actions: [{ label: '취소', kind: 'ghost', value: false }, { label: '연습 시작', kind: 'primary', value: true }],
+    onClose: (v) => { if (v === true) onStart({ from, to: span ? from + span : 0, rate }); } });
+}
+
+export function confirmStart({ title, onStart, onClose, lengthSec = 0 }) {
   const touch = isTouch();
   const how = h('p', { class: 'ui-hint ui-confirm-how' });
   const setHow = () => { how.textContent = touch ? '화면 아래 건반을 눌러요.' : `키보드 ${KEY_HINT[getSettings().keys] || KEY_HINT[7]} 로 쳐요. 멈출 땐 Esc.`; };
@@ -52,7 +73,11 @@ export function confirmStart({ title, onStart, onClose }) {
   opts.classList.add('ui-confirm-opts');
   setHow();
   const body = h('div', { class: 'ui-confirm' }, opts, how);
-  modal({ title, body, actions: [{ label: '취소', kind: 'ghost', value: false }, { label: '시작!', kind: 'primary', value: true }], onClose: (v) => { onClose?.(); if (v === true) onStart(opts.getDifficulty()); } });
+  modal({ title, body, actions: [{ label: '취소', kind: 'ghost', value: false }, { label: '연습', kind: 'ghost', value: 'practice' }, { label: '시작!', kind: 'primary', value: true }], onClose: (v) => {
+    onClose?.(); const diff = opts.getDifficulty();
+    if (v === true) onStart(diff);
+    else if (v === 'practice') practiceDialog({ title, lengthSec, onStart: (pr) => onStart(diff, pr) });
+  } });
 }
 
 export const songsScreen = {
@@ -115,18 +140,18 @@ export const songsScreen = {
 
     function ask(song) {
       confirmStart({
-        title: song.title, onClose: syncOpts,
-        onStart: (diff) => go('play', { song: { type: 'original', id: song.id, title: song.title }, difficulty: diff, from: 'songs' }),
+        title: song.title, onClose: syncOpts, lengthSec: song.lengthSec || 0,
+        onStart: (diff, practice) => go('play', { song: { type: 'original', id: song.id, title: song.title }, difficulty: diff, from: 'songs', practice }),
       });
     }
 
     function askYt(yt) {
       confirmStart({
-        title: yt.title, onClose: syncOpts,
-        onStart: (diff) => go('play', {
+        title: yt.title, onClose: syncOpts, lengthSec: yt.lengthSec || 0,
+        onStart: (diff, practice) => go('play', {
           song: { type: 'youtube', videoId: yt.videoId, title: yt.title, bpm: yt.bpm, firstBeat: +yt.firstBeat || 0, lengthSec: yt.lengthSec || 0, env: YtLib.unpackYtSongEnv(yt) },
           difficulty: diff,
-          from: 'songs',
+          from: 'songs', practice,
         }),
       });
     }

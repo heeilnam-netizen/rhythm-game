@@ -3,11 +3,11 @@
 //       now(perfMs) 로 아무 시점(키 이벤트 timeStamp 포함)의 곡 시각을 구한다. 모델은 앞으로만 간다(단조).
 
 class LinearModel {
-  constructor({ snap = 0.05, slew = 0.08 } = {}) { this.snapLimit = snap; this.slew = slew; this.base = 0; this.p0 = 0; this.valid = false; this.running = false; this.frozen = 0; this.lastOut = -Infinity; }
+  constructor({ snap = 0.05, slew = 0.08 } = {}) { this.snapLimit = snap; this.slew = slew; this.rate = 1; this.base = 0; this.p0 = 0; this.valid = false; this.running = false; this.frozen = 0; this.lastOut = -Infinity; }
   at(p) {
     if (!this.valid) return null;
     if (!this.running) return this.frozen;
-    return this.base + (p - this.p0) / 1000;
+    return this.base + ((p - this.p0) / 1000) * this.rate;
   }
   observe(v, p) {
     if (!this.valid || !this.running) { this.base = v; this.p0 = p; this.valid = true; this.running = true; this.lastOut = -Infinity; return 'snap'; }
@@ -15,7 +15,7 @@ class LinearModel {
     if (Math.abs(err) > this.snapLimit) { this.base = v; this.p0 = p; this.lastOut = -Infinity; return err < 0 ? 'jump-back' : 'jump'; }
     // 천천히 따라가기. 뒤로 가는 보정은 "이미 내보낸 값"보다 작아지지 않게
     let nb = this.base + err * this.slew;
-    const out = nb + (p - this.p0) / 1000;
+    const out = nb + ((p - this.p0) / 1000) * this.rate;
     if (out < this.lastOut) nb += this.lastOut - out;
     this.base = nb;
     return 'ok';
@@ -33,8 +33,9 @@ class LinearModel {
  *  Chromium 은 contextTime 에 출력 지연이 이미 들어 있어(실측: currentTime 보다 ≈outputLatency 만큼 늦음)
  *  outputLatency 를 또 빼면 두 번 빼게 된다. 그래서 "outputLatency − 실제로 관측된 지연"만 추가로 뺀다. */
 export class SynthClock {
-  constructor(ctx) { this.ctx = ctx; this.m = new LinearModel({ snap: 0.04, slew: 0.06 }); this.startCtx = 0; this.lag = null; this.extra = 0; }
-  setStart(startCtx) { this.startCtx = startCtx; }
+  constructor(ctx) { this.ctx = ctx; this.m = new LinearModel({ snap: 0.04, slew: 0.06 }); this.startCtx = 0; this.lag = null; this.extra = 0; this.from = 0; this.rate = 1; }
+  /** from: 곡의 몇 초부터(연습), rate: 재생 속도(연습) */
+  setStart(startCtx, from = 0, rate = 1) { this.startCtx = startCtx; this.from = from; this.rate = rate; }
   /** 출력(들리는) contextTime 을 perf 시각 p 에서 추정 */
   outputCtxAt(p) {
     const ctx = this.ctx;
@@ -57,7 +58,7 @@ export class SynthClock {
     if (this.ctx.state !== 'running') { this.m.freeze(p); return; }
     this.m.observe(this.outputCtxAt(p), p);
   }
-  now(p = performance.now()) { const v = this.m.read(p); return v == null ? -1e9 : v - this.startCtx; }
+  now(p = performance.now()) { const v = this.m.read(p); return v == null ? -1e9 : this.from + (v - this.startCtx) * this.rate; }
   pause(p = performance.now()) { this.m.freeze(p); }
   get latencyMs() { return Math.round(((this.lag || 0) + this.extra) * 1000); }
 }
@@ -65,6 +66,7 @@ export class SynthClock {
 /** 파일 재생: <audio>/<video>.currentTime 보간 */
 export class MediaClock {
   constructor(el, { latency = 0 } = {}) { this.el = el; this.m = new LinearModel({ snap: 0.12, slew: 0.1 }); this.latency = latency; this.lastV = -1; this.events = []; }
+  setRate(r) { this.m.rate = r || 1; }
   sample(p = performance.now()) {
     const el = this.el;
     if (el.paused || el.ended || el.readyState < 2 || el.seeking) { this.m.freeze(p); return; }
@@ -81,6 +83,7 @@ export class MediaClock {
 /** 유튜브: 공식 YT.Player.getCurrentTime() 을 매 프레임 폴링. 값이 바뀐 순간만 표본으로 쓰고 단조 보정 */
 export class YouTubeClock {
   constructor(player, { latency = 0 } = {}) { this.p = player; this.m = new LinearModel({ snap: 0.4, slew: 0.25 }); this.latency = latency; this.lastV = null; this.lastChangeP = 0; this.events = []; this.advancing = false; this.hist = []; }
+  setRate(r) { this.m.rate = r || 1; }
   /** 유튜브 상태 1(재생 중)이고 시각이 실제로 흐를 때만 달린다 */
   sample(p = performance.now()) {
     let st; let v;
@@ -95,7 +98,7 @@ export class YouTubeClock {
     const h = this.hist; this.advancing = false;
     if (st === 1 && h.length >= 2) {
       const [pa, va] = h[0]; const [pb, vb] = h[h.length - 1];
-      const rate = (vb - va) / Math.max(1e-6, (pb - pa) / 1000);
+      const rate = (vb - va) / Math.max(1e-6, (pb - pa) / 1000) / this.m.rate;
       this.advancing = vb > va && rate > 0.5 && rate < 2 && p - this.lastChangeP < 1500;
     }
     if (st !== 1) { this.m.freeze(p); this.hist = []; }

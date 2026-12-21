@@ -1,7 +1,8 @@
 // 하네스 빌드: node tests/engine/build-harness.mjs → out/engine/harness.html
+import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import fs from 'node:fs'; import path from 'node:path';
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const outDir = path.join(root, 'out/engine');
 function assetsModule() {
   const out = {};

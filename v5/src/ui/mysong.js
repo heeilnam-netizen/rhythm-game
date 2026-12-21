@@ -7,7 +7,7 @@ import * as Analyze from '../engine/analyze.js';
 import * as YT from '../engine/youtube.js';
 import * as YtLib from '../engine/ytlibrary.js';
 import { profile, getSettings, seg, page, fmtTime, isFileProtocol, canShareScreenAudio, isTouch, pref } from './common.js';
-import { playOptions } from './songs.js';
+import { playOptions, practiceDialog } from './songs.js';
 import { icon } from './icons.js';
 import { beatPicker } from './beatpick.js';
 import { openCompare, hasLauncher } from './compare.js';
@@ -670,7 +670,8 @@ export const mysongScreen = {
       void s;
       const opts = playOptions({});
       const start = h('button', { type: 'button', class: 'btn btn-primary btn-lg', id: 'wizStart' }, icon('play'), '시작!');
-      start.addEventListener('click', () => {
+      const practiceBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-lg', id: 'wizPractice' }, '연습');
+      const begin = (practice) => {
         const difficulty = opts.getDifficulty() || pref('difficulty', 'normal');
         const title = (W.title || '').trim() || (W.source === 'file' ? stripExt(W.file?.name) : '유튜브 노래');
         const song = W.source === 'file'
@@ -680,8 +681,10 @@ export const mysongScreen = {
           YtLib.saveYtSong({ videoId: song.videoId, title: song.title, bpm: song.bpm, firstBeat: song.firstBeat, lengthSec: song.lengthSec, method: W.method || 'auto', env: song.env });
         }
         if (song.type === 'file' && !song.file) { toast('파일을 다시 골라 주세요.', { kind: 'warn' }); show(1); return; }
-        go('play', { song, difficulty, from: 'mysong' });
-      });
+        go('play', { song, difficulty, from: 'mysong', practice });
+      };
+      start.addEventListener('click', () => begin(null));
+      practiceBtn.addEventListener('click', () => practiceDialog({ title: (W.title || '').trim() || '내 노래', lengthSec: W.lengthSec || 0, onStart: begin }));
       body.append(
         h('section', { class: 'card ui-wiz-card ui-sum' },
           h('div', { class: 'ui-sum-art' }, icon(W.source === 'file' ? (W.isVideo ? 'monitor' : 'music') : 'youtube')),
@@ -693,7 +696,7 @@ export const mysongScreen = {
               W.lengthSec ? h('span', { class: 'ui-chip' }, icon('clock'), fmtTime(W.lengthSec)) : null),
             W.source === 'youtube' ? h('p', { class: 'ui-hint' }, '광고가 나오면 끝날 때까지 기다려 주세요.') : null)),
         opts,
-        h('div', { class: 'ui-sticky-cta ui-wiz-nav' }, h('button', { type: 'button', class: 'btn btn-ghost btn-lg', onclick: () => show(2) }, icon('back'), '이전'), start));
+        h('div', { class: 'ui-sticky-cta ui-wiz-nav' }, h('button', { type: 'button', class: 'btn btn-ghost btn-lg', onclick: () => show(2) }, icon('back'), '이전'), practiceBtn, start));
     }
 
     // 상태가 덜 갖춰졌으면 알맞은 단계로

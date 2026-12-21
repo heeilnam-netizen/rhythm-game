@@ -8,7 +8,15 @@ import { createAvatar } from './avatar.js';
 import { renderCharacterPicker } from './components.js';
 import { seg } from '../ui/common.js';
 import { renderSongRankings } from '../ui/ranking.js';
-import { myEntryId } from '../online/scores.js';
+import { myEntryId, scoreFactor } from '../online/scores.js';
+import { rankConfig } from '../engine/chartconfig.js';
+
+// 내 기록의 순위 점수: 저장된 값, 없으면(예전 기록) 난이도·건반 배율만 곱함
+function recW(r, w) {
+  if (r.bestW != null) return r.bestW;
+  const keys = /:(5|7)k(?::|$)/.exec(r.k || '')?.[1];
+  return Math.round((+r.best || 0) * scoreFactor({ diff: r.difficulty, keys, dev: r.dev }, w));
+}
 
 const fmt = (n) => Math.round(+n || 0).toLocaleString('ko-KR');
 const DIFF = { easy: '쉬움', normal: '보통', hard: '어려움' };
@@ -36,6 +44,7 @@ export const recordsScreen = {
     el = mineBox; // 아래 '내 기록' 내용은 이 탭 안에 그림
     const lv = levelFromXp(p.xp);
     const recs = Object.entries(p.records).map(([k, r]) => ({ k, ...r })).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+    const rw = rankConfig().w;
     const ach = achievementProgress(p);
     const done = ach.filter((a) => a.done).length;
     el.append(h('div', { class: 'ch-page ch-records' },
@@ -48,12 +57,13 @@ export const recordsScreen = {
         stat('맞힌 노트', fmt(p.stats.notes)), stat('모은 별', fmt(p.stats.starsEarned)), stat('대결 승리', `${fmt(p.stats.wins)} / ${fmt(p.stats.battles)}`)),
       h('section', { class: 'card' },
         h('h2', null, '곡별 최고 기록'),
+        recs.length ? h('p', { class: 'ch-rec-sub' }, '큰 숫자는 난이도·건반·기기 배율을 곱한 순위 점수예요(곡별 순위와 같은 기준).') : null,
         recs.length ? h('div', { class: 'ch-rec-list' }, recs.slice(0, 60).map((r) => h('div', { class: 'ch-rec' },
           h('span', { class: 'ch-rec-rank ch-rank-' + r.rank }, r.rank),
           h('div', { style: { minWidth: 0 } },
             h('div', { class: 'ch-rec-title' }, r.title || '곡'),
             h('div', { class: 'ch-rec-sub' }, [DIFF[r.difficulty], TYPE[r.songType], `${fmt(r.plays)}번`, r.clears ? `클리어 ${fmt(r.clears)}` : null, `정확도 ${(+r.accuracy || 0).toFixed(1)}%`].filter(Boolean).join(' · '))),
-          h('div', { class: 'ch-rec-score' }, fmt(r.best), h('div', { class: 'ch-rec-sub' }, `콤보 ${fmt(r.maxCombo)}`)))))
+          h('div', { class: 'ch-rec-score' }, fmt(recW(r, rw)), h('div', { class: 'ch-rec-sub' }, `원점수 ${fmt(r.best)} · 콤보 ${fmt(r.maxCombo)}`)))))
           : h('p', { class: 'ch-empty' }, '아직 기록이 없어요. 한 곡 연주해 볼까요?', h('br'), h('button', { type: 'button', class: 'btn btn-primary', style: { marginTop: '10px' }, onclick: () => go('songs') }, '곡 고르기'))),
       h('section', { class: 'card' },
         h('h2', null, `업적 ${done} / ${ach.length}`),

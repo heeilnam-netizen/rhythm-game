@@ -152,9 +152,13 @@ export function grantRewards(result, { mode = 'solo', won = false, now = Date.no
       const old = P.records[rk];
       const firstClear = r.cleared && !(old && old.clears > 0);
       if (firstClear) P.stats.songsCleared += 1;
-      const better = !!r.cleared && (!old || (+r.score || 0) > old.best); // 클리어한 점수만 기록
+      // 클리어한 점수만 기록. 순위 점수(배율 곱한 것)가 있으면 그것으로 비교(같은 곡이라도 기기에 따라 배율이 다름)
+      const wNew = Math.round(+(r.wscore ?? r.score) || 0); const wOld = old ? +(old.bestW ?? old.best) || 0 : -1;
+      const better = !!r.cleared && (!old || wNew > wOld);
       P.records[rk] = {
         best: better ? Math.round(+r.score || 0) : (old?.best ?? 0),
+        ...(better ? (r.wscore != null ? { bestW: wNew } : {}) : (old?.bestW != null ? { bestW: old.bestW } : {})),
+        ...(better ? (r.dev ? { dev: r.dev } : {}) : (old?.dev ? { dev: old.dev } : {})),
         rank: better ? (r.rank || 'F') : (old?.rank || 'F'),
         accuracy: better ? +r.accuracy || 0 : (old?.accuracy ?? 0),
         maxCombo: Math.max(old?.maxCombo || 0, +r.maxCombo || 0),

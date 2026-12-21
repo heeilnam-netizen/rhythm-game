@@ -57,6 +57,9 @@ class Game {
     { const sd = opts.song?.diffCfg; this.diffCfg = this.difficulty === 'easy' ? null : (sd && sd[this.difficulty] ? cleanDiff(sd[this.difficulty], DEFAULT_DIFF[this.difficulty]) : diffConfig()[this.difficulty]); }
     this.allowPause = opts.allowPause != null ? !!opts.allowPause : !opts.online; // 온라인 대결은 기본으로 멈춤 없음
     this.autoPause = opts.autoPause !== false;
+    // 연습 모드 {from, to, rate}: 고른 구간만, 느리게. 게임 오버 없음, 기록·보상 없음
+    { const pr = opts.practice; this.practice = pr && !opts.online ? { from: Math.max(0, +pr.from || 0), to: +pr.to > 0 ? +pr.to : Infinity, rate: [0.5, 0.75, 1].includes(+pr.rate) ? +pr.rate : 1 } : null; }
+    this.pFrom = this.practice?.from || 0; this.pRate = this.practice?.rate || 1;
     this.phase = 'ready';
     this.finished = false; this.destroyed = false;
     this.sources = Array.from({ length: this.keys }, () => new Set());
@@ -103,7 +106,7 @@ class Game {
     this.sideSlotEl = h('div', { class: 'en-sideslot' });
     const diffName = { easy: '쉬움', normal: '보통', hard: '어려움' }[this.difficulty];
     this.hud = h('div', { class: 'en-hud' },
-      h('div', { class: 'en-hud-head' }, h('div', { class: 'en-title' }, h('b', null, title), h('small', null, `${diffName} · ${this.keys}건반`)), this.pauseBtn),
+      h('div', { class: 'en-hud-head' }, h('div', { class: 'en-title' }, h('b', null, title), h('small', null, `${diffName} · ${this.keys}건반` + (this.practice ? ` · 연습${this.pRate < 1 ? ' ' + Math.round(this.pRate * 100) + '%' : ''}` : ''))), this.pauseBtn),
       h('div', { class: 'en-hud-score' }, h('small', null, '점수'), this.scoreEl),
       h('div', { class: 'en-hud-row' }, this.comboEl, this.accEl),
       this.gaugeBox = h('div', { class: 'en-gauge', title: '게이지가 0%가 되면 게임 오버, 끝났을 때 선 위면 클리어' }, this.gaugeFill, this.gaugeLine = h('i', { class: 'en-gauge-line' }), this.gaugeTxt),
@@ -201,12 +204,24 @@ class Game {
       this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: s.lengthSec || 180, difficulty: this.difficulty, keys: this.keys, hardStyle: s.hardStyle || chartStyle(), diffCfg: this.diffCfg, env: ytEnv, seed: hashStr(s.videoId || 'yt') });
       this.lengthSec = s.lengthSec || 0;
     } else throw new Error('알 수 없는 곡 종류예요.');
-    this.judge = new Judge(this.chart.notes, { difficulty: this.difficulty, onJudge: (ev) => this.onJudge(ev) });
+    this.makeJudge();
     this.renderCursor = 0;
     this.updateHud(true);
     if (s.type === 'original') return this.prepareSynth();
     if (s.type === 'file') return this.prepareFile();
     return this.prepareYouTube();
+  }
+
+  /** 판정기를 만듦. 연습이면 고른 구간의 노트만 남기고 구간 끝에서 마침 */
+  makeJudge() {
+    const pr = this.practice;
+    if (pr) {
+      const notes = this.chart.notes.filter((n) => n.time >= pr.from - 0.001 && n.time < pr.to);
+      const lastNoteEnd = notes.reduce((m, n) => Math.max(m, n.end || n.time), pr.from);
+      this.chart = { ...this.chart, notes, lastNoteEnd };
+      if (Number.isFinite(pr.to)) this.endSong = Math.max(pr.to, lastNoteEnd) + WIN.good + 0.3;
+    }
+    this.judge = new Judge(this.chart.notes, { difficulty: this.difficulty, noFail: !!pr, onJudge: (ev) => this.onJudge(ev) });
   }
 
   // 오리지널(합성)
@@ -234,9 +249,9 @@ class Game {
     if (ctx.state !== 'running') return this.askTapToStart(() => this.startSynthAt(Math.max(P, performance.now() + 3000)));
     this.clock.sample();
     const startCtx = this.clock.outputCtxAt(P);
-    this.clock.setStart(startCtx);
+    this.clock.setStart(startCtx, this.pFrom, this.pRate);
     // 스케줄 기준(currentTime 영역)은 출력 시각과 같은 축이라 startCtx 그대로
-    this.player.start(startCtx);
+    this.player.start(startCtx, this.pFrom, this.pRate);
     this.startP = P;
     this.setPhase('countdown');
     this.showOverlay('count', {});
@@ -270,18 +285,21 @@ class Game {
     if (!this.lengthSec && Number.isFinite(el.duration)) {
       this.lengthSec = el.duration;
       this.chart = buildCustomChart({ bpm: s.bpm, firstBeat: s.firstBeat || 0, lengthSec: el.duration, difficulty: this.difficulty, keys: this.keys, hardStyle: s.hardStyle || chartStyle(), diffCfg: this.diffCfg, env: canonicalEnv(await envelopeForFile(s.file).catch(() => null)), seed: hashStr(s.key || s.title || 'file') });
-      this.judge = new Judge(this.chart.notes, { difficulty: this.difficulty, onJudge: (ev) => this.onJudge(ev) });
+      this.makeJudge();
     }
     this.on(el, 'ended', () => this.mediaEnded());
     this.on(el, 'pause', () => { if (this.phase === 'playing' && !el.ended && !this.internalPause) this.pause(); });
     try { const ctx = getAudioContext(); this.audioCtx = ctx; this.bus = new SoundBus(ctx, this.settings); ctx.resume().catch(() => {}); } catch {}
     this.mediaClock = new MediaClock(el, { latency: this.outputLatency() });
+    if (this.pRate !== 1) { try { el.playbackRate = this.pRate; } catch {} this.mediaClock.setRate(this.pRate); }
     this.startFileLeadIn();
   }
   outputLatency() { try { const c = getAudioContext(); return (c.outputLatency || 0); } catch { return 0; } }
   startFileLeadIn() {
     const P = performance.now() + 3000; // 3·2·1 뒤 재생
-    this.clock = { now: (p = performance.now()) => Math.min(0, (p - P) / 1000), sample() {}, pause() {} };
+    const from = this.pFrom; const rate = this.pRate;
+    if (this.practice && this.media) { try { this.media.currentTime = from; } catch {} }
+    this.clock = { now: (p = performance.now()) => from + Math.min(0, (p - P) / 1000) * rate, sample() {}, pause() {} };
     this.setPhase('countdown'); this.showOverlay('count', {});
     this.startP = P;
     this.leadTimer = setTimeout(() => this.playMedia(), 3000);
@@ -335,7 +353,9 @@ class Game {
     if (this.destroyed) { try { player.destroy(); } catch {} return; }
     this.yt = player;
     try { player.setVolume(Math.round(clamp(this.settings.volume, 0, 1) * 100)); } catch {}
+    if (this.pRate !== 1) { try { player.setPlaybackRate(this.pRate); } catch {} }
     this.ytClock = new YouTubeClock(player, { latency: 0 }); // 유튜브 currentTime 은 이미 들리는 시각(우리 AudioContext 지연과 무관). 빼면 노트가 늦게 보임
+    this.ytClock.setRate(this.pRate);
     this.clock = { now: () => -5, sample() {}, pause() {} };
     this.showOverlay('yt', { text: '시작을 누르면 영상이 재생돼요. 박자가 어긋나 보이면 플레이 중 [ ] 키로 맞출 수 있어요.', button: '시작', onClick: () => this.ytStart() });
   }
@@ -357,7 +377,8 @@ class Game {
     try { this.yt.pauseVideo(); if (at != null) this.yt.seekTo(at, true); } catch {}
     const P0 = performance.now() + 3000;
     this.countEndP = P0;
-    if (at != null) this.clock = { now: (p = performance.now()) => at + Math.min(0, (p - P0) / 1000), sample() {}, pause() {} };
+    const rate = this.pRate;
+    if (at != null) this.clock = { now: (p = performance.now()) => at + Math.min(0, (p - P0) / 1000) * rate, sample() {}, pause() {} };
     this.ytBig = false; this.placeYt();
     this.setPhase('countdown'); this.showOverlay('count', {});
     this.focusGame();
@@ -372,6 +393,8 @@ class Game {
       this.ytBlockTimer = setTimeout(() => { if (this.phase === 'waiting-media' && !this.ytPlaying()) { this.ytBig = true; this.placeYt(); this.showOverlay('yt', { text: '영상의 ▶ 버튼을 눌러 주세요.', hint: true }); } }, 2500);
     }, 3000);
   }
+  /** 유튜브는 재생 뒤 박자를 맞추는 데 1초쯤 걸려서, 연습은 구간보다 1.5초 앞에서 틂(그 사이 노트 없음) */
+  ytFrom() { return this.practice ? Math.max(0, this.pFrom - 1.5) : 0; }
   ytPlaying() { try { return this.yt.getPlayerState() === 1; } catch { return false; } }
   onYtState(st) {
     if (this.destroyed || this.finished) return;
@@ -395,10 +418,12 @@ class Game {
     let st = -1; let vid = ''; let dur = 0;
     try { st = this.yt.getPlayerState(); vid = this.yt.getVideoData?.()?.video_id || ''; dur = this.yt.getDuration?.() || 0; } catch {}
     const isAd = !!vid && vid !== this.song.videoId;
+    // 연습 속도: 유튜브가 실제로 재생하는 속도를 따름(영상에 따라 속도 바꾸기가 안 될 수 있음)
+    if (this.practice && !isAd && st === 1) { let r = 1; try { r = +this.yt.getPlaybackRate?.() || 1; } catch {} if (r !== yc.m.rate) yc.setRate(r); }
     if (this.phase === 'waiting-media') {
       if (st === 1 && yc.advancing && !isAd) {
         clearTimeout(this.ytBlockTimer);
-        if (!this.ytCounted) { this.ytCountdown(0); return; } // 광고가 끝났거나 바로 재생돼도: 영상을 멈추고 3·2·1 뒤 시작
+        if (!this.ytCounted) { this.ytCountdown(this.ytFrom()); return; } // 광고가 끝났거나 바로 재생돼도: 영상을 멈추고 3·2·1 뒤 시작
         // 본 영상이 흐르기 시작 → 동기화
         this.clock = yc; yc.events.length = 0;
         this.ytBig = false; this.placeYt();
@@ -600,7 +625,7 @@ class Game {
     }
     const t = this.songTime(P);
     if (this.phase === 'countdown') {
-      if (this.song.type === 'original') { if (t >= 0) { this.setPhase('playing'); this.hideOverlay(); } else this.updateCount(t); }
+      if (this.song.type === 'original') { if (t >= this.pFrom) { this.setPhase('playing'); this.hideOverlay(); } else this.updateCount((t - this.pFrom) / this.pRate); }
       else this.updateCount(this.countEndP && this.yt ? (P - this.countEndP) / 1000 : t);
     }
     if (this.phase === 'playing') {
@@ -844,7 +869,7 @@ class Game {
     } else if (this.yt) {
       // 이어 할 때도 3·2·1 뒤 재생(처음 카운트 중이었다면 처음부터)
       if (!this.ytCounted) { this.setPhase('waiting-media'); this.ytStart(); }
-      else this.ytCountdown(this.clock === this.ytClock ? null : 0);
+      else this.ytCountdown(this.clock === this.ytClock ? null : this.ytFrom());
       return;
     }
     this.focusGame();
@@ -878,6 +903,8 @@ class Game {
       chartSig: this.difficulty !== 'easy' ? diffSig(this.diffCfg) : '',
       speed: +this.settings.speed || 2,
       timing: hitTiming(this.hitDeltas),
+      fastSlow: this.fastSlow(),
+      practice: this.practice ? { from: this.practice.from, to: Number.isFinite(this.practice.to) ? this.practice.to : 0, rate: this.pRate } : null,
     };
     this.result = result;
     this.setPhase('ended');
@@ -887,6 +914,12 @@ class Game {
       if (this.destroyed) return;
       try { this.opts.onFinish?.(result); } catch (e) { console.error(e); }
     }, 1100);
+  }
+  /** 빠름·느림: PERFECT 가 아닌 맞힘 중 일찍 친 것 / 늦게 친 것 */
+  fastSlow() {
+    const pw = (this.judge?.win?.perfect || 0.045) * 1000; let fast = 0; let slow = 0;
+    for (const d of this.hitDeltas || []) { if (d < -pw) fast++; else if (d > pw) slow++; }
+    return { fast, slow, n: (this.hitDeltas || []).length };
   }
   stopSound() {
     try { this.bus?.destroy(); } catch {}

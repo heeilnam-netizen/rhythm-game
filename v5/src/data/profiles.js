@@ -69,7 +69,7 @@ function normalizeRecord(r) {
   r = obj(r);
   return {
     ...r,
-    best: int(r.best, 0, 0, 1000000), rank: /^[SABCDF]$/.test(r.rank) ? r.rank : 'F',
+    best: int(r.best, 0, 0, 1000000), ...(r.bestW != null ? { bestW: int(r.bestW, 0, 0, 3000000) } : {}), rank: /^[SABCDF]$/.test(r.rank) ? r.rank : 'F',
     maxCombo: int(r.maxCombo, 0, 0, 1e6), accuracy: num(r.accuracy, 0, 0, 100),
     plays: int(r.plays, 0, 0, 1e7), clears: int(r.clears, 0, 0, 1e7),
     title: str(r.title).slice(0, 120), lastAt: int(r.lastAt, 0, 0, 9e15),
