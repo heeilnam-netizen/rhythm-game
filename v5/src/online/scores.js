@@ -278,3 +278,6 @@ export async function snapshotForBackup(extraHidden = []) {
   return { updatedAt: Date.now(), entries, hidden };
 }
 export function clearBackupCache() { backupCache = null; topCache = null; }
+
+/** 다른 Nostr 기능(분석 신청)이 같이 쓰는 도구: 같은 기기 열쇠·relay */
+export const nostrKit = { KIND, relays, signer, signEvent, verifyEvent, talk };

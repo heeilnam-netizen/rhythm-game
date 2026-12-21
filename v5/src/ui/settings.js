@@ -8,6 +8,10 @@ import { ITEMS, SLOTS, BASE_PRICE, PRICE_MIN, PRICE_MAX, cleanPrices } from '../
 import { buildCustomChart } from '../engine/chart.js';
 import { ORIGINAL_SONGS, buildOriginalChart } from '../engine/songs.js';
 import { icon } from './icons.js';
+import { bus } from '../core/bus.js';
+import * as Req from '../online/requests.js';
+import { DEVICE_LABEL } from '../online/scores.js';
+import { maybeStartRequestServer } from './reqserve.js';
 
 function row(ico, title, desc, ctrl, cls = '') {
   return h('div', { class: 'ui-set-row ' + cls },
@@ -195,6 +199,34 @@ export const settingsScreen = {
           h('div', { class: 'ui-diffcfg card' }, h('div', { class: 'ui-btn-row', style: 'margin:0 0 8px;flex-wrap:wrap;align-items:center' }, slotSel, pBaseBtn), pList),
           h('div', { class: 'ui-btn-row', style: 'margin:8px 0;flex-wrap:wrap;align-items:center' }, pSaveBtn, pResetBtn, pDirty));
         renderPrices();
+        // 휴대폰 분석 신청: 허락한 기기의 신청을 이 PC(실행기)가 C 방식으로 분석해 올림
+        const reqBox = h('div');
+        const reqFold = fold('휴대폰 분석 신청', reqBox);
+        const renderReq = () => {
+          const dv = Object.entries(Req.devices()).sort((a, b) => b[1].at - a[1].at);
+          const waitN = dv.filter(([, d]) => d.state === 'wait').length; reqFold.note(false);
+          reqFold.querySelector('.ui-admfold-note').textContent = waitN ? `허락 기다림 ${waitN}` : '';
+          const devRow = ([pk, d]) => {
+            const btn = (label, st, kind = 'btn-ghost') => h('button', { type: 'button', class: 'btn btn-sm ' + kind, onclick: () => Req.setDevice(pk, st) }, label);
+            return h('div', { class: 'ui-set-row ui-diffcfg-row' },
+              h('div', { class: 'ui-set-text' }, h('b', null, `${d.name || '이름 모름'} · ${DEVICE_LABEL[d.dev] || '기기 모름'}`), h('small', null, { allow: '허락함', deny: '거절함', wait: '허락을 기다려요' }[d.state] + ' · 기기 번호 ' + pk.slice(0, 8))),
+              h('span', { class: 'ui-btn-row', style: 'margin:0;flex:none' },
+                d.state !== 'allow' ? btn('허락', 'allow', 'btn-primary') : null,
+                d.state !== 'deny' ? btn(d.state === 'allow' ? '허락 취소' : '거절', 'deny') : null,
+                h('button', { type: 'button', class: 'btn btn-sm btn-ghost', title: '목록에서 지우기(다시 신청하면 다시 물어요)', onclick: () => Req.forgetDevice(pk) }, '지우기')));
+          };
+          const jobs = Req.recentJobs();
+          reqBox.replaceChildren(
+            h('p', { class: 'ui-hint', style: 'margin:0 0 6px' }, '가족이 휴대폰에서 유튜브 링크로 분석을 신청하면, 이 PC에서 게임실행.bat이 켜져 있는 동안 C(AI) 방식으로 분석해서 모두의 목록에 올려요. 처음 보는 기기는 한 번 허락해야 해요. 게임하는 동안은 분석을 미뤄요.'),
+            row('youtube', '신청 받기', Req.serverRunning() ? '이 PC에서 신청을 받고 있어요.' : (Req.serveEnabled() ? 'PC 실행기(게임실행.bat)로 열었을 때만 받아요.' : '꺼져 있어요.'), toggle({ label: '신청 받기', checked: Req.serveEnabled(), onChange: (v) => { Req.setServeEnabled(v); if (v) maybeStartRequestServer().then(renderReq); else renderReq(); } })),
+            h('h3', { class: 'ui-label-sm', style: 'margin:10px 0 4px' }, '기기'),
+            dv.length ? h('div', { class: 'ui-diffcfg card' }, ...dv.map(devRow)) : h('p', { class: 'ui-hint' }, '아직 신청한 기기가 없어요.'),
+            jobs.length ? h('h3', { class: 'ui-label-sm', style: 'margin:10px 0 4px' }, '최근 신청') : '',
+            jobs.length ? h('div', { class: 'ui-diffcfg card' }, ...jobs.map((j) => h('div', { class: 'ui-set-row ui-diffcfg-row' },
+              h('div', { class: 'ui-set-text' }, h('b', null, j.title), h('small', null, `${j.name} · ${Req.STATE_LABEL[j.state] || j.state}${j.msg ? ' · ' + j.msg : ''}`))))) : '');
+        };
+        renderReq();
+        const offReq = bus.on('req:changed', () => { if (!reqBox.isConnected) { offReq(); return; } renderReq(); });
         ghGroup.replaceChildren(
           h('h2', { class: 'ui-set-h' }, '관리자 (악보 올리기)'),
           row('online', `@${auth.user} 관리자로 로그인됨`, (days != null ? (days <= 14 ? `⚠ 열쇠(토큰)가 ${Math.max(0, days)}일 뒤 끝나요. 새로 만들어 다시 로그인해 주세요. · ` : `열쇠 남은 기간 ${days}일 · `) : '') + '악보 목록(PC 실행기에서는 게임 파일도)을 올려요.', null),
@@ -202,7 +234,8 @@ export const settingsScreen = {
           row('music', '자동 업로드', '유튜브 곡을 분석하거나 지울 때마다 바로 GitHub에 반영해요.', toggle({ label: '자동 업로드', checked: auth.autoUpload !== false, onChange: (v) => YtLib.setGhAuth({ autoUpload: v }) })),
           styleFold,
           rankFold,
-          priceFold
+          priceFold,
+          reqFold
         );
       } else {
         const repoInp = h('input', { class: 'ui-input', id: 'ghRepo', type: 'text', value: auth.repo, placeholder: 'owner/repo', autocomplete: 'off' });

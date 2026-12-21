@@ -17,6 +17,7 @@ const DEFAULT_GH_REPO = 'heeilnam-netizen/rhythm-game';
 // 다른 사람은 접속·플레이·점수·아이디 기록(각자 기기에 저장)은 모두 그대로 할 수 있어요.
 export const ADMIN_LOGINS = ['heeilnam-netizen'];
 const LAUNCHER_HDR = { 'X-KBRG': '1' };
+const REQ_KEY_KEY = 'req-serve-key'; // 분석 신청을 받는 PC 의 열쇠(공개) — 휴대폰이 진행 상황을 믿을 수 있게 목록에 같이 올림
 let staticCache = null;
 
 function localApiBase() {
@@ -380,7 +381,7 @@ export async function fetchGhLibrary(auth = getGhAuth()) {
   const f = await getGhFile(auth, 'yt-library.json');
   let parsed = {};
   try { if (f.text) parsed = JSON.parse(f.text); } catch {}
-  return { sha: f.sha, songs: Array.isArray(parsed.songs) ? parsed.songs : [], config: parsed.config || null, deleted: parsed.deleted || null };
+  return { sha: f.sha, songs: Array.isArray(parsed.songs) ? parsed.songs : [], config: parsed.config || null, deleted: parsed.deleted || null, reqKey: typeof parsed.reqKey === 'string' ? parsed.reqKey : '' };
 }
 
 function newerConfig(a, b) {
@@ -412,6 +413,16 @@ export async function setSharedRankConfig(rank) {
 }
 
 /** 관리자: 상점 가격 저장 → 모두에게 */
+/** 분석 신청을 받는 PC 로 이 기기를 알림(관리자). 이미 같으면 올리지 않음 */
+export async function setSharedReqKey(pubkey) {
+  if (!isAdmin() || !/^[0-9a-f]{64}$/.test(pubkey || '')) return false;
+  storage.set(REQ_KEY_KEY, pubkey);
+  const remote = await fetchGhLibrary(getGhAuth());
+  if (remote.reqKey === pubkey) return false;
+  await pushGhLibrary(null, '분석 신청 받는 PC 등록');
+  return true;
+}
+
 export async function setSharedPrices(prices) {
   if (!isAdmin()) throw new Error('관리자 로그인이 필요해요.');
   setLocalChartConfig({ prices });
@@ -434,7 +445,8 @@ async function pushGhLibraryOnce(songsList, message, replace) {
   const config = newerConfig(remote.config, storage.get('chart-config', null));
   const deleted = mergeTombs(remote.deleted, localTombs());
   const songs = dropDeleted(finalSongs, deleted);
-  await putGhFile(auth, 'yt-library.json', JSON.stringify({ ...(config ? { config } : {}), deleted, songs }), message, remote.sha);
+  const reqKey = storage.get(REQ_KEY_KEY, '') || remote.reqKey || '';
+  await putGhFile(auth, 'yt-library.json', JSON.stringify({ ...(config ? { config } : {}), ...(reqKey ? { reqKey } : {}), deleted, songs }), message, remote.sha);
   staticCache = { songs, deleted };
   return { ok: true, count: songs.length };
 }

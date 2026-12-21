@@ -534,3 +534,6 @@ body.shell-off #shellHeader,body.shell-off #shellTabs{display:none}
 /* 연습 결과: 버튼 3개를 좁은 화면에 맞춤 */
 .ui-res-actions:has(#resNext) .btn{min-width:0;white-space:nowrap}
 @media (max-width:520px){.ui-res-actions:has(#resNext){gap:6px}.ui-res-actions:has(#resNext) .btn{padding-inline:8px;font-size:.9rem;gap:4px}.ui-res-actions:has(#resNext) .btn svg{display:none}}
+/* 분석 신청 */
+.ui-req-box{margin-top:10px;padding:10px 12px;border:1px dashed var(--line);border-radius:12px}
+.ui-req-done{color:#5be3a0}

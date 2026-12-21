@@ -12,6 +12,8 @@ import { icon } from './icons.js';
 import { beatPicker } from './beatpick.js';
 import { openCompare, hasLauncher } from './compare.js';
 import { YouTubeClock } from '../engine/clock.js';
+import * as Req from '../online/requests.js';
+import { deviceKind } from '../online/scores.js';
 
 const BPM_MIN = 40; const BPM_MAX = 300;
 const FILE_ACCEPT = 'audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.flac,.mp4,.webm,.mov,.m4v';
@@ -179,6 +181,35 @@ export const mysongScreen = {
             lenErr);
           if (W.lengthSec) card.append(h('details', { class: 'ui-adv' }, h('summary', null, '길이 고치기'), lenRow));
           else card.append(h('p', { class: 'ui-hint ui-warn-text' }, '영상 길이를 못 알아냈어요. 직접 적어 주세요.'), lenRow);
+          card.append(requestBox(W.videoId));
+        }
+
+        // 집 PC 에 분석 신청(실행기가 없는 기기용): PC 가 C 방식으로 분석해 모두의 목록에 올림
+        function requestBox(videoId) {
+          const box = h('div', { class: 'ui-req-box', hidden: true });
+          const fill = () => {
+            const mine = Req.myRequests().find((r) => r.videoId === videoId);
+            const send = h('button', { type: 'button', class: 'btn btn-sm' + (mine ? ' btn-ghost' : ' btn-primary'), id: 'wizReq' }, icon('globe'), mine ? '다시 신청' : '집 PC에 분석 신청');
+            send.addEventListener('click', async () => {
+              send.disabled = true; send.textContent = '보내는 중…';
+              try {
+                const n = await Req.sendRequest({ videoId, title: (W.title || '').trim() || '유튜브 노래', lengthSec: W.lengthSec, name: profile()?.name, dev: deviceKind() });
+                if (!n) throw new Error('신청을 보내지 못했어요. 인터넷 연결을 확인해 주세요.');
+                toast('신청했어요! 집 PC가 분석해서 올리면 위 "내 분석 신청"에서 바로 할 수 있어요.', { kind: 'good', ms: 4500 });
+                renderMyReqs();
+              } catch (e) { toast(e?.message || '신청을 보내지 못했어요.', { kind: 'warn' }); }
+              fill();
+            });
+            box.replaceChildren(
+              h('p', { class: 'ui-hint', style: 'margin:0' }, mine ? '이미 집 PC에 분석을 신청한 곡이에요.' : '휴대폰에서는 자동 분석이 어려워요. 집 PC에 신청하면 PC가 가장 정확한 C 방식으로 분석해서 모두의 목록에 올려 줘요(PC가 켜져 있을 때).'),
+              h('div', { class: 'ui-btn-row', style: 'margin:6px 0 0' }, send));
+          };
+          // 이 기기에 실행기가 있으면 여기서 바로 분석하면 되니까 안 보임. 이미 목록에 있는 곡도 안 보임
+          Promise.all([hasLauncher(), YtLib.loadYtLibrary()]).then(([local, lib]) => {
+            if (local || lib.some((x) => x.videoId === videoId && x.packedEnv) || !box.isConnected) return;
+            fill(); box.hidden = false;
+          }).catch(() => {});
+          return box;
         }
 
         if (isFileProtocol()) panel.append(h('p', { class: 'ui-note-line', id: 'wizFileProto' }, icon('info'), '유튜브는 웹 주소로 열어야 해요.'));
@@ -187,6 +218,38 @@ export const mysongScreen = {
           card);
         renderCard();
       }
+
+      const reqWrap = h('section', { class: 'card ui-wiz-card ui-yt-saved', id: 'wizMyReqs', hidden: true });
+      async function renderMyReqs() {
+        const mine = Req.myRequests();
+        if (!mine.length) { reqWrap.hidden = true; reqWrap.replaceChildren(); return; }
+        const [lib, st] = await Promise.all([YtLib.loadYtLibrary(), Req.loadMyStatus().catch(() => ({}))]);
+        reqWrap.hidden = false;
+        const rows = mine.map((r) => {
+          const it = lib.find((x) => x.videoId === r.videoId && x.packedEnv);
+          const state = it ? 'done' : (st[r.videoId]?.state || 'sent');
+          const thumb = h('img', { class: 'ui-yt-thumb', alt: '', loading: 'lazy', src: `https://i.ytimg.com/vi/${r.videoId}/mqdefault.jpg` });
+          thumb.addEventListener('error', () => thumb.replaceWith(h('span', { class: 'ui-yt-thumb ui-yt-thumb-ph' }, icon('youtube'))));
+          const play = it ? h('button', { type: 'button', class: 'btn btn-primary btn-sm', onclick: () => {
+            const env = YtLib.unpackYtSongEnv(it);
+            Object.assign(W, { source: 'youtube', file: null, isVideo: false, videoId: it.videoId, ytUrl: `https://www.youtube.com/watch?v=${it.videoId}`, ytState: 'ok',
+              title: it.title, bpm: it.bpm, firstBeat: +it.firstBeat || 0, lengthSec: it.lengthSec || 0, method: 'auto', bpmFrom: 'auto',
+              analysis: env ? { bpm: it.bpm, firstBeat: +it.firstBeat || 0, lengthSec: it.lengthSec || 0, confidence: 1, env } : null, analyzed: !!env });
+            show(3);
+          } }, icon('play'), '바로 시작') : null;
+          const del = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { Req.forgetRequest(r.videoId); renderMyReqs(); } }, it ? '목록에서 빼기' : '지우기');
+          const msg = st[r.videoId]?.msg && (state === 'failed') ? ' · ' + st[r.videoId].msg : '';
+          return h('div', { class: 'ui-src-card ui-ytsong' }, thumb,
+            h('div', { class: 'ui-ytsong-text' }, h('b', { title: r.title }, r.title), h('small', { class: state === 'done' ? 'ui-req-done' : state === 'failed' || state === 'denied' ? 'ui-warn-text' : '' }, (Req.STATE_LABEL[state] || state) + msg)),
+            h('div', { class: 'ui-ytsong-act' }, play, del));
+        });
+        reqWrap.replaceChildren(
+          h('div', { class: 'ui-ytsong-head' }, h('h2', { class: 'ui-wiz-h', style: 'margin:0' }, `내 분석 신청 (${mine.length})`),
+            h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => renderMyReqs() }, icon('retry'), '새로 보기')),
+          ...rows);
+      }
+      const reqTimer = setInterval(() => { if (!reqWrap.isConnected) { clearInterval(reqTimer); return; } if (Req.myRequests().length) renderMyReqs(); }, 60000);
+      stepOff(() => clearInterval(reqTimer));
 
       const savedWrap = h('section', { class: 'card ui-wiz-card ui-yt-saved', hidden: true });
       async function renderSavedList() {
@@ -241,11 +304,12 @@ export const mysongScreen = {
       }
 
       next.addEventListener('click', () => { if (ready()) { if (!W.title.trim()) W.title = W.source === 'file' ? stripExt(W.file?.name) : '유튜브 노래'; show(2); } });
-      body.append(savedWrap,
+      body.append(reqWrap, savedWrap,
         h('section', { class: 'card ui-wiz-card' }, h('h2', { class: 'ui-wiz-h' }, '어떤 노래로 할까요?'), tiles, panel),
         h('div', { class: 'ui-sticky-cta ui-wiz-nav' }, W.source ? h('button', { type: 'button', class: 'btn btn-ghost btn-lg', onclick: () => { resetAll(); show(1); } }, '처음부터') : h('span'), next));
       renderPanel();
       renderSavedList();
+      renderMyReqs();
     }
 
     // ───────────── ② 빠르기

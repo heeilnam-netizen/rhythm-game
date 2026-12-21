@@ -12,6 +12,7 @@ import { playScreen } from './play.js';
 import { resultScreen } from './result.js';
 import { settingsScreen } from './settings.js';
 import { icon } from './icons.js';
+import { installRequestServer } from './reqserve.js';
 
 // 다른 팀 화면이 아직 없을 때만 쓰는 임시 화면(콘솔 오류 없이 "준비 중")
 const PLACEHOLDER = { shop: '꾸미기', records: '기록', online: '온라인 대결', 'profile-edit': '아이디 관리', calibrate: '소리 맞추기' };
@@ -34,6 +35,7 @@ export function installUI() {
     } });
   }
   installShell();
+  installRequestServer();
 }
 
 function roomFromHash() {
